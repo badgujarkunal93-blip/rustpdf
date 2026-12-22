@@ -4,6 +4,7 @@
   <p><strong>Offline PDF Studio for Windows</strong></p>
   <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
   <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 29 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
+  <img src="assets/workflow-loop.gif" width="1000" alt="Animated overview of RustPDF's Organize, Split, and Compress PDF tools.">
 
   <p>
     <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img src="https://img.shields.io/github/v/release/badgujarkunal93-blip/rustpdf?display_name=tag&style=for-the-badge&color=5845F5" alt="Latest release"></a>
@@ -24,6 +25,8 @@
 ---
 
 RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 29 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
+
+The README animations are original RustPDF artwork. Their lightweight, self-contained presentation was inspired by [living-canvas](https://github.com/shouvik12/living-canvas) and [look-what-i-can-do](https://github.com/SuperLogicAI/look-what-i-can-do), both MIT-licensed projects.
 
 ## Download
 
