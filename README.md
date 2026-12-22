@@ -3,6 +3,7 @@
   <h1>RustPDF</h1>
   <p><strong>Offline PDF Studio for Windows</strong></p>
   <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
+  <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 29 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
 
   <p>
     <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img src="https://img.shields.io/github/v/release/badgujarkunal93-blip/rustpdf?display_name=tag&style=for-the-badge&color=5845F5" alt="Latest release"></a>
@@ -37,6 +38,7 @@ Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The ins
 
 ## Why RustPDF
 
+- **Aiming for lightning-fast workflows.** Built with Rust, with background processing and lazy page previews. This is a design goal; startup and processing speeds have not been benchmarked.
 - **One place for 29 PDF tools** covering page organization, conversion, security, and optimization.
 - **Local file workflow:** open and process PDFs in the desktop app without sending them to a web service.
 - **Native Windows previews** powered by `Windows.Data.Pdf`.
@@ -56,6 +58,10 @@ Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The ins
 This is a workflow comparison, not a performance or feature ranking against a particular product. No controlled speed comparison has been published.
 
 ## Features
+
+| 📚 Bring order | ✂️ Make it fit | 🎨 Make it yours | 🤝 Build together |
+|---|---|---|---|
+| Organize and merge pages | Split, crop, and compress | Watermarks and page numbers | MIT license and open contributions |
 
 ### Organize & split
 
