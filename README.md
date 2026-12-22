@@ -1,11 +1,12 @@
 <div align="center">
   <img src="assets/rustpdf.png" width="112" alt="RustPDF app icon">
-
-https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
-
   <h1>RustPDF</h1>
   <p><strong>Offline PDF Studio for Windows</strong></p>
   <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
+
+https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
+
+
   <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 29 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
   <img src="assets/workflow-loop.gif" width="1000" alt="Animated overview of RustPDF's Organize, Split, and Compress PDF tools.">
 
