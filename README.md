@@ -1,98 +1,161 @@
-# RustPDF — Offline PDF Studio
+<div align="center">
+  <img src="assets/rustpdf.png" width="112" alt="RustPDF app icon">
+  <h1>RustPDF</h1>
+  <p><strong>Offline PDF Studio for Windows</strong></p>
+  <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
 
-An ultra-fast, **100% offline** desktop PDF studio built in pure Rust (`eframe`/`egui 0.31`, `lopdf 0.48`, `image 0.25`, `rayon 1.10`, `rfd 0.15`, and native `Windows.Data.Pdf` live previews).
+  <p>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img src="https://img.shields.io/github/v/release/badgujarkunal93-blip/rustpdf?display_name=tag&style=for-the-badge&color=5845F5" alt="Latest release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/badgujarkunal93-blip/rustpdf?style=for-the-badge&color=16AF69" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20x64-009DCD?style=for-the-badge" alt="Windows x64">
+    <img src="https://img.shields.io/badge/built%20with-Rust-F07032?style=for-the-badge&logo=rust" alt="Built with Rust">
+  </p>
 
-- **Zero network calls, zero telemetry** — every file stays on your machine.
-- **Non-blocking UI** — all PDF processing runs on background threads with atomic temp-file writes and cancel support.
-- **Colorful desktop studio UI** with coordinated tool icons, Light/Dark mode, and lazy DPI-aware live scrollable previews.
+  <p>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><strong>Download RustPDF</strong></a>
+    ·
+    <a href="#features">Explore features</a>
+    ·
+    <a href="#contributing">Contribute</a>
+  </p>
+</div>
 
 ---
 
-## All 29 Offline Tools
+RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 29 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
 
-### Organize & Split
-- **Organize PDFs** — Thumbnails per row, drag-and-drop reorder, multi-select (`Ctrl`/`Shift` click), bulk rotate/delete, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`).
-- **Merge PDF** — Drag-and-drop reorder, per-file page ranges, live total page count.
-- **Split PDF** — Page ranges, Burst all pages, Every N pages, By file size (KB), By bookmarks.
+## Download
+
+Get the current Windows release from [GitHub Releases](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
+
+| v0.1.0 download | File size | Choose it if… |
+|---|---:|---|
+| [Windows installer](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe) | 6.87 MB (6.55 MiB) | You want RustPDF installed in Windows. |
+| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip) | 7.13 MB (6.80 MiB) | You want to extract the app and run it without an installer. |
+
+Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The installer is unsigned; Windows may show a publisher warning.
+
+## Why RustPDF
+
+- **One place for 29 PDF tools** covering page organization, conversion, security, and optimization.
+- **Local file workflow:** open and process PDFs in the desktop app without sending them to a web service.
+- **Native Windows previews** powered by `Windows.Data.Pdf`.
+- **Built with Rust** using `eframe`/`egui` for the interface and `lopdf` for PDF operations.
+- **Open source under MIT** so the community can inspect and contribute to the project.
+
+### A practical comparison
+
+| | RustPDF v0.1.0 | Browser-based PDF services |
+|---|---|---|
+| Where it runs | Windows desktop app | Web browser; provider workflow varies |
+| Built-in PDF tools | 29 | Varies by service |
+| File workflow | Files are opened and processed by the local app | File handling depends on the provider; some services upload files |
+| Download | 6.87 MB installer or 7.13 MB portable ZIP | Usually no desktop installer |
+| Speed comparison | Not benchmarked | Not benchmarked |
+
+This is a workflow comparison, not a performance or feature ranking against a particular product. No controlled speed comparison has been published.
+
+## Features
+
+### Organize & split
+
+- **Organize PDFs** — Preview page thumbnails, reorder pages, select multiple pages, rotate or delete, and undo/redo changes.
+- **Merge PDF** — Combine files, reorder them, and enter page ranges for individual files.
+- **Split PDF** — Split by page ranges, every page, fixed page counts, approximate file size, or bookmarks.
 - **Extract PDF Pages** — Save selected page ranges to a new PDF.
-- **Remove PDF Pages** — Defaults empty; blocks saving if 0 pages would remain.
-- **Sort PDF Pages** — Reverse, odd-first, or even-first.
-- **Rotate PDF Pages** — Bulk or selective rotation (**Batch mode supported**).
-- **Pages per Sheet** — 2-up or 4-up N-up sheet layout.
+- **Remove PDF Pages** — Remove selected ranges with a guard against saving an empty document.
+- **Sort PDF Pages** — Reverse pages or sort odd and even pages.
+- **Rotate PDF Pages** — Rotate all pages or selected pages.
+- **Pages per Sheet** — Arrange two or four source pages on each sheet.
 
-### Convert & Create
-- **Images to PDF** — Bundle PNG, JPG, WebP with page size presets & margins.
-- **Extract PDF Images** — Export embedded raster images to a folder.
-- **PDF to Images** — Render pages to PNG or JPG (72–300 DPI).
-- **PDF to Text** — Extract readable text page-by-page to `.txt`.
-- **Add Watermark** — Text or image watermark (alpha SMask), RGB color picker, position/tile grid, opacity, angle, page range (**Batch mode supported**).
-- **Add Page Numbers** — 6 positions, 3 formats (`1`, `Page 1`, `1/N`), start number, font size, margin, page range.
-- **PDF Overlay** — Stamp letterhead or background PDF across every page.
+### Convert & create
 
-### Security & Sign
-- **Sign PDF** — Place a signature image with alpha transparency onto any page.
-- **Protect PDF** — **AES-256** (`EncryptionVersion::V5`), print/copy/edit permission checkboxes, show/hide toggle & confirm password field.
-- **Unlock PDF** — Decrypt password-protected PDFs (**Batch mode supported**).
-- **Redact PDF** — Drag boxes directly on the live preview; permanently strips matching text/image operators and paints solid black overlays.
-- **Flatten PDF** — Strip interactive forms and annotations.
-- **Remove Metadata** — Wipe `/Info`, XMP, and `PieceInfo` (**Batch mode supported**).
+- **Images to PDF** — Create PDFs from PNG, JPG, or WebP images with page-size and margin options.
+- **Extract PDF Images** — Export embedded raster images.
+- **PDF to Images** — Render pages as PNG or JPG with configurable DPI.
+- **PDF to Text** — Export extracted text to `.txt` files.
+- **Add Watermark** — Apply text or image watermarks with color, opacity, position, tiling, angle, and page-range options.
+- **Add Page Numbers** — Choose from six positions and three formats, with start number, size, margin, and page-range controls.
+- **PDF Overlay** — Place another PDF over a document’s pages.
 
-### Optimize & Advanced
-- **Compress PDF** — Low/Medium/High presets, custom JPEG quality slider, max image dimension downsampling, optional target max KB, estimated size preview (**Batch mode supported**).
-- **Web Optimize PDF** — Compress streams for fast viewing.
-- **Crop PDF** — Trim page margins cleanly.
-- **Repair PDF** — Rebuild and prune broken PDFs.
-- **Compare PDFs** — Diff page counts, sizes, versions, and content streams.
-- **Edit Metadata** — Update Title, Author, Subject, Keywords, Creator, Producer.
-- **Edit Bookmarks** — Add or replace outline bookmarks.
+### Security & sign
+
+- **Sign PDF** — Place a signature image on a page.
+- **Protect PDF** — Encrypt with AES-256 and configure print, copy, and edit permissions.
+- **Unlock PDF** — Decrypt password-protected PDFs when you provide the password.
+- **Redact PDF** — Mark content on the preview for removal.
+- **Flatten PDF** — Remove interactive form and annotation behavior.
+- **Remove Metadata** — Clear document info, XMP metadata, and `PieceInfo` entries.
+
+### Optimize & advanced
+
+- **Compress PDF** — Choose a compression level, adjust image quality and downsampling, and optionally set a target size.
+- **Web Optimize PDF** — Compress streams for web viewing.
+- **Crop PDF** — Trim page margins.
+- **Repair PDF** — Rebuild and clean up damaged PDFs where possible.
+- **Compare PDFs** — Compare page counts, file sizes, PDF versions, and content streams.
+- **Edit Metadata** — Change title, author, subject, keywords, creator, and producer fields.
+- **Edit Bookmarks** — Add or replace PDF outline bookmarks.
 - **Change Page Size** — Scale pages to A4 or Letter.
 
----
+### Batch tools
 
-## Keyboard Shortcuts
-| Shortcut | Action |
-|---|---|
-| `Ctrl + K` | Jump to tool search |
-| `Ctrl + O` | Open a PDF file |
-| `Ctrl + Z / Y` | Undo / Redo (Organize PDFs) |
-| `Alt + Left / Right` | Back / Forward |
-| `Esc` | Close dialog / Return Home |
-| `?` | Toggle Keyboard Shortcuts cheat sheet |
+Batch mode is available for supported operations, including compression, rotation, unlocking, metadata removal, and watermarking.
 
----
+## Contributing
 
-## Building & Packaging
+RustPDF is open to open-source contributions. Bug reports, reproducible issues, documentation fixes, translations, and focused pull requests are welcome.
 
-## Download for Windows
+1. Fork the repository and create a branch for your change.
+2. Keep pull requests focused and describe how you verified the change.
+3. Run the test suite before opening the pull request:
 
-Download the latest installer (`RustPDF-<version>-Setup-x64.exe`) or portable ZIP from the [GitHub Releases](https://github.com/badgujarkunal93-blip/rustpdf/releases) page. The installer is signed only if a maintainer adds code-signing; Windows may show a publisher warning for unsigned builds. The portable ZIP needs no installation: extract it and run `rustpdf.exe`.
+   ```powershell
+   cargo test --locked
+   ```
+
+Please open an issue first for larger changes so the approach can be discussed.
+
+## Paid promotion & sponsorship
+
+Interested in a paid advertisement, sponsored demo, or other promotional collaboration? [Open a paid-promotion inquiry](https://github.com/badgujarkunal93-blip/rustpdf/issues/new?title=Paid%20promotion%20inquiry) and include the proposed format, timing, and budget. Please don’t post private payment or personal information in a public issue; arrange those details privately with the maintainer after initial contact.
+
+## Build from source
+
+Requirements: a recent stable Rust toolchain and the platform dependencies needed by `eframe`.
 
 ```powershell
-# Run all tests
-cargo test --locked
+git clone https://github.com/badgujarkunal93-blip/rustpdf.git
+cd rustpdf
+cargo run
+```
 
-# Build optimized release binary
+Run tests and build an optimized binary:
+
+```powershell
+cargo test --locked
 cargo build --release --locked
 ```
 
-- **App icon:** `assets/rustpdf.ico` (and `assets/rustpdf.png`).
-- **Windows installer:** Compile `installer/rustpdf.iss` with Inno Setup (includes optional Desktop shortcut & `.pdf` "Open with RustPDF" association). The release workflow supplies the version from the pushed `v*` tag.
-- **CI & releases:** `.github/workflows/release.yml` runs `cargo test`, builds the Windows binary, and packages a portable ZIP. Pushing a `v*` tag also builds the Inno Setup installer and publishes both files as a GitHub Release.
-- **Cross-platform preview note:** Windows uses native zero-bloat `Windows.Data.Pdf` GPU rendering. Non-Windows builds compile cleanly with preview stubs; optional `pdfium-render` can be added behind a Cargo feature flag if cross-platform rendering is needed later.
+The Windows release workflow builds the x64 executable, portable ZIP, and—when a `v*` tag is pushed—the Inno Setup installer and GitHub Release. The repository includes a non-Windows preview stub, but the published and runtime-verified release target is Windows x64.
 
----
+## Keyboard shortcuts
 
-## Settings, Persistence & Logs
-Stored locally in `%APPDATA%\RustPDF\` (zero network calls):
-- `config.json` — Theme (Light/Dark), preview quality, overwrite prompt, window size, favorites, recent tools, recent files, first-run onboarding state.
-- `rustpdf.log` — Optional local error log (toggle in Settings).
-- `crash.log` — Panic hook crash details so unexpected crashes never vanish silently.
+| Shortcut | Action |
+|---|---|
+| `Ctrl + K` | Open tool search |
+| `Ctrl + O` | Open a PDF |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / redo in Organize PDFs |
+| `Alt + Left` / `Alt + Right` | Navigate back / forward |
+| `Esc` | Close a dialog or return home |
+| `?` | Show the keyboard shortcut guide |
 
----
+## License
+
+RustPDF is distributed under the [MIT License](LICENSE).
 
 ## Changelog
-### v0.1.0 (Production Readiness Phases 1–4)
-- **Phase 1:** Remove Pages empty default & 0-page guard, lazy DPI-aware preview caching, Organize thumbnails/drag-drop/multi-select/Undo-Redo, inline range validation, last-used folder memory + Open File button, encrypted PDF password prompt, fixed Home card descriptions & removed hardcoded `-70%` badge.
-- **Phase 2:** Added PDF to Images, PDF to Text, Redact PDF (true content removal), AES-256 Protect with permissions & confirm field, advanced Page Numbers (6 positions / 3 formats), advanced Watermark (image / color / tiling / range), advanced Compress (quality / downsample / target KB / estimate), advanced Split (every N / by size / by bookmarks), Merge drag-reorder & per-file ranges, and parallel Batch Mode (`rayon`) for Compress, Rotate, Unlock, Remove Metadata, and Watermark.
-- **Phase 3:** Added Settings page, Light/Dark theme, offline JSON config persistence, CLI "Open with RustPDF" & Recent Files strip, keyboard shortcuts + `?` cheat sheet, tooltips, friendly errors with Copy details & one-click Repair jump, local error log, and panic hook.
-- **Phase 4:** Generated `assets/rustpdf.ico`, added About panel, Inno Setup installer script (`installer/rustpdf.iss`), GitHub Actions CI/release workflow (`.github/workflows/release.yml`), 500-page & Unicode stress tests, and updated documentation.
+
+### v0.1.0
+
+- Initial public release with 29 PDF tools, batch operations for supported tools, native Windows previews, settings and local configuration, keyboard shortcuts, and Windows installer/portable packaging.
