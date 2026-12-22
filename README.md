@@ -1,5 +1,8 @@
 <div align="center">
   <img src="assets/rustpdf.png" width="112" alt="RustPDF app icon">
+
+https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
+
   <h1>RustPDF</h1>
   <p><strong>Offline PDF Studio for Windows</strong></p>
   <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
@@ -25,12 +28,6 @@
 ---
 
 RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 29 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
-
-## Launch film
-
-https://github.com/badgujarkunal93-blip/rustpdf/raw/refs/heads/main/assets/rustpdf-launch-film-16x9.mp4
-
-45-second, 1080p launch film (H.264 video, AAC audio).
 
 The README animations are original RustPDF artwork. Their lightweight, self-contained presentation was inspired by [living-canvas](https://github.com/shouvik12/living-canvas) and [look-what-i-can-do](https://github.com/SuperLogicAI/look-what-i-can-do), both MIT-licensed projects.
 
@@ -127,50 +124,3 @@ RustPDF is open to open-source contributions. Bug reports, reproducible issues, 
 
    ```powershell
    cargo test --locked
-   ```
-
-Please open an issue first for larger changes so the approach can be discussed.
-
-## Paid promotion & sponsorship
-
-Interested in a paid advertisement, sponsored demo, or other promotional collaboration? [Open a paid-promotion inquiry](https://github.com/badgujarkunal93-blip/rustpdf/issues/new?title=Paid%20promotion%20inquiry) and include the proposed format, timing, and budget. Please don’t post private payment or personal information in a public issue; arrange those details privately with the maintainer after initial contact.
-
-## Build from source
-
-Requirements: a recent stable Rust toolchain and the platform dependencies needed by `eframe`.
-
-```powershell
-git clone https://github.com/badgujarkunal93-blip/rustpdf.git
-cd rustpdf
-cargo run
-```
-
-Run tests and build an optimized binary:
-
-```powershell
-cargo test --locked
-cargo build --release --locked
-```
-
-The Windows release workflow builds the x64 executable, portable ZIP, and—when a `v*` tag is pushed—the Inno Setup installer and GitHub Release. The repository includes a non-Windows preview stub, but the published and runtime-verified release target is Windows x64.
-
-## Keyboard shortcuts
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl + K` | Open tool search |
-| `Ctrl + O` | Open a PDF |
-| `Ctrl + Z` / `Ctrl + Y` | Undo / redo in Organize PDFs |
-| `Alt + Left` / `Alt + Right` | Navigate back / forward |
-| `Esc` | Close a dialog or return home |
-| `?` | Show the keyboard shortcut guide |
-
-## License
-
-RustPDF is distributed under the [MIT License](LICENSE).
-
-## Changelog
-
-### v0.1.0
-
-- Initial public release with 29 PDF tools, batch operations for supported tools, native Windows previews, settings and local configuration, keyboard shortcuts, and Windows installer/portable packaging.
