@@ -22,6 +22,8 @@ https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
     <a href="#features">Explore features</a>
     ·
     <a href="#contributing">Contribute</a>
+    ·
+    <a href="#paid-promotion--sponsorship">Paid sponsorship</a>
   </p>
 </div>
 
@@ -124,3 +126,10 @@ RustPDF is open to open-source contributions. Bug reports, reproducible issues, 
 
    ```powershell
    cargo test --locked
+
+
+## Paid promotion & sponsorship
+
+Interested in a **paid advertisement, sponsored demo, or promotional collaboration**? [Open a paid-promotion inquiry](https://github.com/badgujarkunal93-blip/rustpdf/issues/new?title=Paid%20promotion%20inquiry) and include the proposed format, timing, and budget.
+
+Please don’t post private payment details or personal information in a public issue. Arrange those details privately with the maintainer after initial contact.
