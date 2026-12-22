@@ -29,6 +29,7 @@ jobs:
       - name: Package portable app
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
           $stage = Join-Path $env:RUNNER_TEMP 'RustPDF-portable'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/rustpdf.exe $stage/
