@@ -26,6 +26,12 @@
 
 RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 29 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
 
+## Launch film
+
+https://github.com/badgujarkunal93-blip/rustpdf/raw/refs/heads/main/assets/rustpdf-launch-film-16x9.mp4
+
+45-second, 1080p launch film (H.264 video, AAC audio).
+
 The README animations are original RustPDF artwork. Their lightweight, self-contained presentation was inspired by [living-canvas](https://github.com/shouvik12/living-canvas) and [look-what-i-can-do](https://github.com/SuperLogicAI/look-what-i-can-do), both MIT-licensed projects.
 
 ## Download
