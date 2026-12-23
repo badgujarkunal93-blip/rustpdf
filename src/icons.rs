@@ -55,6 +55,7 @@ pub enum IconKind {
     WebOptimize,
     PdfToImages,
     PdfToText,
+    View,
     Redact,
     #[allow(dead_code)]
     Upload,
@@ -446,6 +447,12 @@ pub fn paint_icon_mono(painter: &egui::Painter, rect: Rect, kind: IconKind, colo
             painter.line_segment([p(0.30, 0.40), p(0.70, 0.40)], s);
             painter.line_segment([p(0.30, 0.56), p(0.70, 0.56)], s);
             painter.line_segment([p(0.30, 0.72), p(0.56, 0.72)], s);
+        }
+        IconKind::View => {
+            let r = Rect::from_min_size(p(0.18, 0.10), Vec2::new(w * 0.64, h * 0.80));
+            draw_doc(painter, r, tint, s);
+            painter.circle_stroke(p(0.50, 0.54), w * 0.16, s);
+            painter.circle_filled(p(0.50, 0.54), w * 0.055, color);
         }
         IconKind::Redact => {
             let r = Rect::from_min_size(p(0.16, 0.12), Vec2::new(w * 0.68, h * 0.76));
@@ -1113,6 +1120,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, _fallback
             painter.line_segment([p(0.66, 0.58), p(0.66, 0.76)], rust);
             painter.line_segment([p(0.61, 0.58), p(0.71, 0.58)], rust);
             painter.line_segment([p(0.61, 0.76), p(0.71, 0.76)], rust);
+        }
+        IconKind::View => {
+            // Document with a focused reading lens
+            let r = Rect::from_min_size(p(0.16, 0.10), Vec2::new(w * 0.68, h * 0.80));
+            draw_doc(painter, r, FILL_TINT, ink);
+            painter.line_segment([p(0.28, 0.30), p(0.70, 0.30)], ink_thin);
+            painter.line_segment([p(0.28, 0.42), p(0.58, 0.42)], ink_thin);
+            painter.circle_stroke(p(0.48, 0.58), w * 0.13, rust);
+            painter.line_segment([p(0.58, 0.68), p(0.70, 0.80)], rust);
+            painter.circle_filled(p(0.48, 0.58), w * 0.04, RUST);
         }
         IconKind::Redact => {
             // Document with solid redacted black bars and rust warning strike

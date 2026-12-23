@@ -360,6 +360,158 @@ pub fn render_single_pdf_page(
     anyhow::bail!("Native PDF page preview is only available on Windows.")
 }
 
+#[cfg(windows)]
+pub struct PdfSession {
+    doc: windows::Data::Pdf::PdfDocument,
+    _winrt_guard: WinRtApartmentGuard,
+}
+
+#[cfg(windows)]
+impl PdfSession {
+    pub fn open(path: &Path) -> Result<Self> {
+        use windows::core::HSTRING;
+        use windows::Data::Pdf::PdfDocument;
+        use windows::Storage::StorageFile;
+
+        let _winrt_guard = WinRtApartmentGuard::acquire()?;
+
+        let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path_str = abs_path.to_string_lossy();
+        let clean_path = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+
+        let hpath = HSTRING::from(clean_path);
+        let file = StorageFile::GetFileFromPathAsync(&hpath)
+            .context("Failed to open PDF via Windows StorageFile")?
+            .get()
+            .context("StorageFile async open failed")?;
+
+        let load_op = PdfDocument::LoadFromFileAsync(&file).map_err(|err| {
+            if is_password_protected_error(&err, path) {
+                anyhow::anyhow!("Document is password-protected; unlock it before viewing.")
+            } else {
+                anyhow::Error::new(err).context("Failed to load PDF document")
+            }
+        })?;
+        let doc = load_op.get().map_err(|err| {
+            if is_password_protected_error(&err, path) {
+                anyhow::anyhow!("Document is password-protected; unlock it before viewing.")
+            } else {
+                anyhow::Error::new(err).context("PdfDocument async load failed")
+            }
+        })?;
+        Ok(Self {
+            doc,
+            _winrt_guard,
+        })
+    }
+
+    /// Returns each page's display size in DIPs, matching the orientation the
+    /// Windows.Data.Pdf renderer will produce.
+    pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>> {
+        let count = self.doc.PageCount().context("Failed to read PDF page count")? as usize;
+        let mut sizes = Vec::with_capacity(count);
+        for i in 0..count {
+            let idx = u32::try_from(i).context("Page index exceeds supported range")?;
+            let page = self
+                .doc
+                .GetPage(idx)
+                .with_context(|| format!("Failed to get page {}", i + 1))?;
+            let sz = page
+                .Size()
+                .with_context(|| format!("Failed to read size of page {}", i + 1))?;
+            let (w, h) = if sz.Width > 0.0 && sz.Height > 0.0 {
+                (sz.Width, sz.Height)
+            } else {
+                (612.0, 792.0)
+            };
+            sizes.push((w, h));
+            let _ = page.Close();
+        }
+        Ok(sizes)
+    }
+
+    pub fn render_page(&self, page_index: usize, target_width_px: u32) -> Result<RenderedPage> {
+        use windows::Data::Pdf::PdfPageRenderOptions;
+        use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+
+        if target_width_px == 0 {
+            anyhow::bail!("Preview target width must be greater than zero");
+        }
+        let idx_u32 = u32::try_from(page_index).context("Page index exceeds supported range")?;
+        let page = self
+            .doc
+            .GetPage(idx_u32)
+            .with_context(|| format!("Failed to get page {}", page_index + 1))?;
+
+        let stream = InMemoryRandomAccessStream::new().context("Failed to create memory stream")?;
+        let options = PdfPageRenderOptions::new().context("Failed to create render options")?;
+        options
+            .SetDestinationWidth(target_width_px)
+            .context("Failed to set destination width")?;
+
+        page.RenderWithOptionsToStreamAsync(&stream, &options)
+            .context("Failed to start PDF page render")?
+            .get()
+            .context("PDF page render failed")?;
+
+        let size = stream.Size().unwrap_or(0);
+        if size == 0 {
+            anyhow::bail!("Rendered page {} produced empty stream", page_index + 1);
+        }
+        let size_u32 = u32::try_from(size).context("Rendered page exceeds 4 GiB stream limit")?;
+        let size_usize = usize::try_from(size).context("Rendered page exceeds addressable memory")?;
+        stream.Seek(0).ok();
+
+        let input_stream = stream
+            .GetInputStreamAt(0)
+            .context("Failed to get input stream")?;
+        let reader =
+            DataReader::CreateDataReader(&input_stream).context("Failed to create DataReader")?;
+        reader
+            .LoadAsync(size_u32)
+            .context("Failed to load stream bytes")?
+            .get()
+            .context("DataReader async load failed")?;
+
+        let mut buf = vec![0u8; size_usize];
+        reader
+            .ReadBytes(&mut buf)
+            .context("Failed to read PNG bytes")?;
+        let _ = reader.Close();
+        let _ = input_stream.Close();
+        let _ = stream.Close();
+        let _ = page.Close();
+
+        let dyn_img = image::load_from_memory(&buf)
+            .with_context(|| format!("Failed to decode rendered page {}", page_index + 1))?;
+        let rgba = dyn_img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Ok(RenderedPage {
+            width: w as usize,
+            height: h as usize,
+            rgba: rgba.into_raw(),
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub struct PdfSession;
+
+#[cfg(not(windows))]
+impl PdfSession {
+    pub fn open(_path: &Path) -> Result<Self> {
+        anyhow::bail!("Native PDF viewing is only available on Windows.")
+    }
+
+    pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>> {
+        anyhow::bail!("Native PDF viewing is only available on Windows.")
+    }
+
+    pub fn render_page(&self, _page_index: usize, _target_width_px: u32) -> Result<RenderedPage> {
+        anyhow::bail!("Native PDF viewing is only available on Windows.")
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -490,6 +642,35 @@ mod tests {
                 assert_eq!(p.rgba.len(), p.width * p.height * 4);
             }
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pdf_session_reads_page_sizes_and_renders_multiple_pages() {
+        let path = write_temp_pdf("session", 3, false);
+        let session = PdfSession::open(&path).expect("open pdf session");
+        let sizes = session.page_sizes().expect("read page sizes");
+        assert_eq!(sizes.len(), 3);
+        for &(w, h) in &sizes {
+            assert!(w > 0.0 && h > 0.0);
+        }
+        let first = session.render_page(0, 240).expect("render first page");
+        let last = session.render_page(2, 240).expect("render last page");
+        assert!(first.width > 0 && first.height > 0);
+        assert_eq!(first.rgba.len(), first.width * first.height * 4);
+        assert!(last.width > 0 && last.height > 0);
+        assert_eq!(last.rgba.len(), last.width * last.height * 4);
+        let err = session.render_page(3, 240).expect_err("out-of-range page should fail");
+        assert!(!format!("{err:#}").is_empty());
+        drop(session);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pdf_session_rejects_encrypted_pdf_with_actionable_error() {
+        let path = write_temp_pdf("session_encrypted", 1, true);
+        let err = PdfSession::open(&path).err().expect("encrypted session should fail");
+        assert!(format!("{err:#}").contains("password-protected"));
         let _ = std::fs::remove_file(&path);
     }
 
