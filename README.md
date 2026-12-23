@@ -1,12 +1,13 @@
 <div align="center">
   <img src="assets/rustpdf.png" width="112" alt="RustPDF app icon">
+  <h1>RustPDF</h1>
+  <p><strong>Offline PDF Studio for Windows</strong></p>
+  <p>30 PDF tools. One desktop app. Your files stay on your device.</p>
 
 https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
 
-  <h1>RustPDF</h1>
-  <p><strong>Offline PDF Studio for Windows</strong></p>
-  <p>29 PDF tools. One desktop app. Your files stay on your device.</p>
-  <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 29 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
+
+  <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 30 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
   <img src="assets/workflow-loop.gif" width="1000" alt="Animated overview of RustPDF's Organize, Split, and Compress PDF tools.">
 
   <p>
@@ -29,7 +30,7 @@ https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
 
 ---
 
-RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 29 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
+RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 30 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
 
 The README animations are original RustPDF artwork. Their lightweight, self-contained presentation was inspired by [living-canvas](https://github.com/shouvik12/living-canvas) and [look-what-i-can-do](https://github.com/SuperLogicAI/look-what-i-can-do), both MIT-licensed projects.
 
@@ -47,7 +48,7 @@ Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The ins
 ## Why RustPDF
 
 - **Aiming for lightning-fast workflows.** Built with Rust, with background processing and lazy page previews. This is a design goal; startup and processing speeds have not been benchmarked.
-- **One place for 29 PDF tools** covering page organization, conversion, security, and optimization.
+- **One place for 30 PDF tools** covering page organization, conversion, security, and optimization.
 - **Local file workflow:** open and process PDFs in the desktop app without sending them to a web service.
 - **Native Windows previews** powered by `Windows.Data.Pdf`.
 - **Built with Rust** using `eframe`/`egui` for the interface and `lopdf` for PDF operations.
@@ -58,7 +59,7 @@ Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The ins
 | | RustPDF v0.1.0 | Browser-based PDF services |
 |---|---|---|
 | Where it runs | Windows desktop app | Web browser; provider workflow varies |
-| Built-in PDF tools | 29 | Varies by service |
+| Built-in PDF tools | 30 | Varies by service |
 | File workflow | Files are opened and processed by the local app | File handling depends on the provider; some services upload files |
 | Download | 6.87 MB installer or 7.13 MB portable ZIP | Usually no desktop installer |
 | Speed comparison | Not benchmarked | Not benchmarked |
@@ -73,6 +74,7 @@ This is a workflow comparison, not a performance or feature ranking against a pa
 
 ### Organize & split
 
+- **View PDF** - Read-only viewer for the active PDF with a table-of-contents and thumbnail sidebar, zoom, fit to width/page, view-only rotation, continuous scrolling, and full screen. Shortcuts: `+`/`-` zoom, `0` fit width, `F` toggle fit width/page, `F11` full screen, `Home`/`End` first/last page.
 - **Organize PDFs** — Preview page thumbnails, reorder pages, select multiple pages, rotate or delete, and undo/redo changes.
 - **Merge PDF** — Combine files, reorder them, and enter page ranges for individual files.
 - **Split PDF** — Split by page ranges, every page, fixed page counts, approximate file size, or bookmarks.

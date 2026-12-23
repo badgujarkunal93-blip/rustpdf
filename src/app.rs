@@ -1,8 +1,5 @@
 use crate::icons::{self, IconKind, UiIcon};
-use crate::pdf_engine::{
-    self, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo,
-    PdfMetadata, SortMode,
-};
+use crate::pdf_engine::{self, Bookmark, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo, PdfMetadata, SortMode};
 use crate::theme::{self, SP_12, SP_16, SP_20, SP_24, SP_28, SP_32, SP_4, SP_8};
 use crate::ui_kit::{self, ToastKind};
 use egui::{
@@ -17,6 +14,21 @@ use std::time::{Instant, SystemTime};
 
 const LAZY_CACHE_LIMIT: usize = 120;
 const LAZY_MAX_INFLIGHT: usize = 4;
+
+/// Flatten a tree of Bookmarks into a flat list of (title, page) tuples for editing.
+fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
+    let mut result = Vec::new();
+    fn walk(bm: &Bookmark, out: &mut Vec<(String, u32)>) {
+        out.push((bm.title.clone(), bm.page));
+        for child in &bm.children {
+            walk(child, out);
+        }
+    }
+    for bm in bookmarks {
+        walk(bm, &mut result);
+    }
+    result
+}
 
 #[derive(Debug, Clone)]
 struct CachedFileMeta {
@@ -37,6 +49,7 @@ enum ClearQueueKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tool {
     Home,
+    View,
     Organize,
     Merge,
     Split,
@@ -210,6 +223,14 @@ struct ToolCardMeta {
 
 const ALL_TOOLS: &[ToolCardMeta] = &[
     // Organize & Split
+    ToolCardMeta {
+        tool: Tool::View,
+        cat: Category::Organize,
+        icon: IconKind::View,
+        title: "View PDF",
+        desc: "Read PDFs with continuous scroll",
+        badge: Some("New"),
+    },
     ToolCardMeta {
         tool: Tool::Organize,
         cat: Category::Organize,
@@ -463,6 +484,7 @@ pub struct RustPdfApp {
     pending_preview: Option<PreviewTask>,
     next_request_id: u64,
     active_doc_request_id: u64,
+    viewer_synced_request_id: u64,
     preview_textures: Vec<egui::TextureHandle>,
     preview_total_pages: usize,
     preview_page_idx: usize,
@@ -614,6 +636,7 @@ pub struct RustPdfApp {
     config: crate::config::AppConfig,
     show_shortcuts: bool,
     last_error_raw: Option<String>,
+    viewer: crate::viewer::ViewerState,
 }
 
 impl Default for RustPdfApp {
@@ -642,6 +665,7 @@ impl Default for RustPdfApp {
             pending_preview: None,
             next_request_id: 0,
             active_doc_request_id: 0,
+            viewer_synced_request_id: 0,
             preview_textures: Vec::new(),
             preview_total_pages: 0,
             preview_page_idx: 0,
@@ -756,6 +780,7 @@ impl Default for RustPdfApp {
             config: crate::config::AppConfig::default(),
             show_shortcuts: false,
             last_error_raw: None,
+            viewer: crate::viewer::ViewerState::default(),
         }
     }
 }
@@ -763,6 +788,7 @@ impl Default for RustPdfApp {
 impl RustPdfApp {
     fn tool_key(tool: Tool) -> Option<&'static str> {
         Some(match tool {
+            Tool::View => "View",
             Tool::Organize => "Organize",
             Tool::Merge => "Merge",
             Tool::Split => "Split",
@@ -799,6 +825,7 @@ impl RustPdfApp {
 
     fn tool_from_key(key: &str) -> Option<Tool> {
         match key {
+            "View" => Some(Tool::View),
             "Organize" => Some(Tool::Organize),
             "Merge" => Some(Tool::Merge),
             "Split" => Some(Tool::Split),
@@ -1228,7 +1255,7 @@ impl RustPdfApp {
 
     fn trigger_active_tool_save(&mut self) {
         let tool = self.active_tool;
-        if matches!(tool, Tool::Home | Tool::Settings | Tool::Batch) {
+        if matches!(tool, Tool::Home | Tool::Settings | Tool::View | Tool::Batch) {
             if tool == Tool::Batch && !self.batch_files.is_empty() && !self.batch_running {
                 if let Some(dir) = self.batch_out_dir.clone() {
                     self.start_batch_job(dir);
@@ -1305,7 +1332,7 @@ impl RustPdfApp {
                 });
             }
             Tool::Redact => self.save_pdf_dialog(DialogTarget::SaveRedact, "redacted.pdf"),
-            Tool::Home | Tool::Settings | Tool::Batch => {}
+            Tool::Home | Tool::Settings | Tool::View | Tool::Batch => {}
         }
     }
 
@@ -1439,7 +1466,8 @@ impl RustPdfApp {
             })
             .collect();
         self.meta_edit = info.metadata.clone();
-        self.bookmarks = info.bookmarks.clone();
+        // Flatten bookmarks tree for the Bookmarks editing tool
+        self.bookmarks = flatten_bookmarks(&info.bookmarks);
         self.sig_page = self.sig_page.clamp(1, max_p);
         self.new_bm_page = self.new_bm_page.clamp(1, max_p);
         self.compare_report = None;
@@ -2633,6 +2661,15 @@ impl RustPdfApp {
                     );
                 }
             }
+            Tool::View => {
+                if let Some(p) = pdfs.into_iter().next() {
+                    self.load_single_pdf(p);
+                } else {
+                    self.last_output_path = None;
+                    self.status =
+                        StatusMessage::Error("View PDF only accepts a .pdf file.".into());
+                }
+            }
             Tool::Overlay | Tool::Compare => {
                 if pdfs.len() >= 2 {
                     self.load_single_pdf(pdfs[0].clone());
@@ -2673,6 +2710,7 @@ impl RustPdfApp {
     pub(crate) fn validate_for_save(&self, tool: Tool) -> Result<(), String> {
         match tool {
             Tool::Home => Ok(()),
+            Tool::View => Ok(()),
             Tool::Organize => {
                 self.require_single_pdf()?;
                 if self.organize_pages.is_empty() {
@@ -2962,6 +3000,16 @@ impl RustPdfApp {
     }
 
     #[allow(dead_code)]
+    pub(crate) fn viewer_path(&self) -> Option<&std::path::Path> {
+        self.viewer.path()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn viewer_bookmarks(&self) -> &[Bookmark] {
+        self.viewer.bookmarks()
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn merge_files(&self) -> &[PathBuf] {
         &self.merge_files
     }
@@ -3070,27 +3118,37 @@ impl eframe::App for RustPdfApp {
         }
         let t = theme::tokens(ctx);
 
-        // Persist window size (debounced) when resized
+        // Persist window size (debounced) when resized. Skip while the viewer
+        // is full screen so monitor-sized bounds do not overwrite the saved
+        // windowed dimensions.
+        let viewer_fullscreen_persist_guard =
+            self.active_tool == Tool::View && self.viewer.is_fullscreen();
         let screen_sz = ctx.screen_rect().size();
-        if screen_sz.x >= theme::MIN_WINDOW_W * 0.8 && screen_sz.y >= theme::MIN_WINDOW_H * 0.8 {
+        if viewer_fullscreen_persist_guard {
+            self.window_size_dirty_at = None;
+        } else if screen_sz.x >= theme::MIN_WINDOW_W * 0.8
+            && screen_sz.y >= theme::MIN_WINDOW_H * 0.8
+        {
             let cur = [screen_sz.x.round(), screen_sz.y.round()];
             if self.last_window_size != Some(cur) {
                 self.last_window_size = Some(cur);
                 self.window_size_dirty_at = Some(Instant::now());
             }
         }
-        if let Some(dirty_at) = self.window_size_dirty_at {
-            if dirty_at.elapsed().as_secs_f32() > 0.6 {
-                if let Some([w, h]) = self.last_window_size {
-                    if (self.config.window_width - w).abs() > 2.0
-                        || (self.config.window_height - h).abs() > 2.0
-                    {
-                        self.config.window_width = w.max(theme::MIN_WINDOW_W);
-                        self.config.window_height = h.max(theme::MIN_WINDOW_H);
-                        self.config.save();
+        if !viewer_fullscreen_persist_guard {
+            if let Some(dirty_at) = self.window_size_dirty_at {
+                if dirty_at.elapsed().as_secs_f32() > 0.6 {
+                    if let Some([w, h]) = self.last_window_size {
+                        if (self.config.window_width - w).abs() > 2.0
+                            || (self.config.window_height - h).abs() > 2.0
+                        {
+                            self.config.window_width = w.max(theme::MIN_WINDOW_W);
+                            self.config.window_height = h.max(theme::MIN_WINDOW_H);
+                            self.config.save();
+                        }
                     }
+                    self.window_size_dirty_at = None;
                 }
-                self.window_size_dirty_at = None;
             }
         }
 
@@ -3147,6 +3205,8 @@ impl eframe::App for RustPdfApp {
                     self.show_shortcuts = false;
                 } else if org_modal_open {
                     ctx.data_mut(|d| d.insert_temp(org_modal_id, false));
+                } else if self.active_tool == Tool::View && self.viewer.is_fullscreen() {
+                    self.viewer.set_fullscreen(false, ctx);
                 } else if self.active_tool == Tool::Home && !self.search_query.is_empty() {
                     self.search_query.clear();
                 } else if self.active_tool != Tool::Home && !ctx.wants_keyboard_input() {
@@ -3159,7 +3219,15 @@ impl eframe::App for RustPdfApp {
             }
         }
 
+        // If the user navigates away from the viewer while it is full screen,
+        // restore the normal application chrome and window mode.
+        if self.active_tool != Tool::View && self.viewer.is_fullscreen() {
+            self.viewer.set_fullscreen(false, ctx);
+        }
+        let viewer_fullscreen = self.active_tool == Tool::View && self.viewer.is_fullscreen();
+
         // 1. Studio top bar with centered search and aligned utility controls
+        if !viewer_fullscreen {
         egui::TopBottomPanel::top("top_bar")
             .exact_height(theme::TOPBAR_H)
             .frame(
@@ -3310,8 +3378,10 @@ impl eframe::App for RustPdfApp {
                     });
                 });
             });
+        }
 
         // 3. Left navigation rail with clear active states and equal row heights
+        if !viewer_fullscreen {
         let compact_sidebar = ctx.screen_rect().width() < 1040.0;
         let sidebar_w = if compact_sidebar {
             theme::SIDEBAR_RAIL_W
@@ -3602,6 +3672,7 @@ impl eframe::App for RustPdfApp {
                     });
                 }
             });
+        }
 
         // 4. Main workspace canvas with responsive page padding
         egui::CentralPanel::default()
@@ -3627,6 +3698,13 @@ impl eframe::App for RustPdfApp {
                     }
                     y += 24.0;
                 }
+                if self.active_tool == Tool::View {
+                    let max_w = ui.available_width();
+                    ui.vertical(|ui| {
+                        ui.set_width(max_w);
+                        self.ui_view(ui);
+                    });
+                } else {
                 egui::ScrollArea::vertical()
                     .id_salt("main_canvas_scroll")
                     .max_height(ui.available_height())
@@ -3647,6 +3725,7 @@ impl eframe::App for RustPdfApp {
                                 ui.set_width(max_w);
                                 match self.active_tool {
                                     Tool::Home => self.ui_home(ui),
+                                    Tool::View => self.ui_view(ui),
                                     Tool::Organize => self.ui_organize(ui),
                                     Tool::Merge => {
                                         let viewport_h =
@@ -3693,6 +3772,7 @@ impl eframe::App for RustPdfApp {
                             });
                         });
                     });
+                }
             });
 
         // 5. Tokenized Processing Modal Overlay
@@ -3902,6 +3982,11 @@ impl eframe::App for RustPdfApp {
                             ("Esc", "Close dialog / Return Home"),
                             ("Alt + Left / Right", "Navigate back / forward"),
                             ("?", "Toggle this shortcuts sheet"),
+                            ("Viewer: + / -", "Zoom in / out"),
+                            ("Viewer: 0", "Fit page to width"),
+                            ("Viewer: F", "Toggle fit width / fit page"),
+                            ("Viewer: Home / End", "Jump to first / last page"),
+                            ("Viewer: F11", "Toggle full screen (Esc exits)"),
                         ] {
                             ui.label(RichText::new(k).monospace().strong().color(t.text_primary));
                             ui.label(theme::type_caption(v, t));
@@ -5038,6 +5123,61 @@ impl RustPdfApp {
             ui.add_space(SP_20);
         }
 
+        // Active PDF preview entry point
+        if let Some(active) = self.single_pdf.clone() {
+            let fname = active
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("document.pdf");
+            let meta_line = if let Some(info) = &self.single_info {
+                format!(
+                    "{} page{}  \u{2022}  {}",
+                    info.page_count,
+                    if info.page_count == 1 { "" } else { "s" },
+                    pdf_engine::format_bytes(info.file_size_bytes)
+                )
+            } else {
+                "Inspecting\u{2026}".to_string()
+            };
+            ui_kit::elevated_card(ui, SP_12 as i8, |ui| {
+                ui.set_width((avail_w - SP_24 - 2.0).max(200.0));
+                ui.horizontal(|ui| {
+                    let (ir, _) =
+                        ui.allocate_exact_size(Vec2::splat(theme::ICON_CAT), Sense::hover());
+                    ui.painter().rect_filled(
+                        ir,
+                        CornerRadius::same(theme::RADIUS_CONTROL),
+                        t.accent_soft,
+                    );
+                    icons::paint_ui_icon(ui.painter(), ir.shrink(7.0), UiIcon::Eye, t.accent);
+                    ui.add_space(SP_4);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(theme::type_card_title("Active PDF", t));
+                        ui.label(theme::type_caption(
+                            format!("{fname}  \u{2022}  {meta_line}"),
+                            t,
+                        ));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::primary_button_with_icon(
+                            ui,
+                            Some(UiIcon::Eye),
+                            "Preview",
+                            true,
+                            false,
+                        )
+                        .on_hover_text("Open the active PDF in View PDF")
+                        .clicked()
+                        {
+                            self.navigate_to(Tool::View);
+                        }
+                    });
+                });
+            });
+            ui.add_space(SP_24);
+        }
+
         let q = self.search_query.trim().to_ascii_lowercase();
 
         // 2. Hero Drop Zone + Quick Actions (equal 220px height, 2×2 equal-height neutral tiles)
@@ -5150,7 +5290,7 @@ impl RustPdfApp {
             }
             ui.add_space(SP_24);
 
-            // 3. Recent Files (one elevated card, aligned baseline header, grid rows)
+            // 4. Recent Files (one elevated card, aligned baseline header, grid rows)
             if !self.config.recent_files.is_empty() {
                 let recents: Vec<PathBuf> =
                     self.config.recent_files.iter().take(5).cloned().collect();
@@ -8420,6 +8560,32 @@ impl RustPdfApp {
                 });
             },
         );
+    }
+
+    pub(crate) fn sync_viewer_with_active_pdf(&mut self) {
+        let active_pdf = self.single_pdf.clone();
+        let needs_reload = self.viewer_synced_request_id != self.active_doc_request_id
+            || self.viewer.path() != active_pdf.as_deref();
+        if needs_reload {
+            self.viewer_synced_request_id = self.active_doc_request_id;
+            match active_pdf {
+                Some(path) => self.viewer.open(path),
+                None => self.viewer.clear(),
+            }
+        }
+        if let Some(info) = &self.single_info {
+            self.viewer.set_bookmarks(info.bookmarks.clone());
+        }
+    }
+
+    fn ui_view(&mut self, ui: &mut egui::Ui) {
+        self.sync_viewer_with_active_pdf();
+        let allow_shortcuts = !self.show_shortcuts
+            && !self.is_busy()
+            && self.pending_overwrite.is_none()
+            && self.pending_clear_queue.is_none()
+            && self.password_prompt_path.is_none();
+        self.viewer.ui(ui, allow_shortcuts);
     }
 
     fn ui_pdf_to_text(&mut self, ui: &mut egui::Ui) {

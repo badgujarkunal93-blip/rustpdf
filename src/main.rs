@@ -9,6 +9,7 @@ mod pdf_preview;
 mod tests;
 mod theme;
 mod ui_kit;
+mod viewer;
 
 use app::RustPdfApp;
 use std::io::Write;

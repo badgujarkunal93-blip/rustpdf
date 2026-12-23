@@ -32,7 +32,40 @@ pub struct PdfInfo {
     pub is_encrypted: bool,
     pub metadata: PdfMetadata,
     pub page_sizes_pt: Vec<(f32, f32)>,
-    pub bookmarks: Vec<(String, u32)>,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// Hierarchical bookmark (outline) entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    pub title: String,
+    pub page: u32,
+    pub children: Vec<Bookmark>,
+}
+
+impl Bookmark {
+    pub fn new(title: String, page: u32) -> Self {
+        Self {
+            title,
+            page,
+            children: Vec::new(),
+        }
+    }
+}
+
+/// Flatten a tree of Bookmarks into a flat list of (title, page) tuples.
+pub fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
+    let mut result = Vec::new();
+    fn walk(bm: &Bookmark, out: &mut Vec<(String, u32)>) {
+        out.push((bm.title.clone(), bm.page));
+        for child in &bm.children {
+            walk(child, out);
+        }
+    }
+    for bm in bookmarks {
+        walk(bm, &mut result);
+    }
+    result
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -999,7 +1032,7 @@ fn resolve_dest_page_num(
     }
 }
 
-fn extract_bookmarks_from_doc(doc: &Document) -> Vec<(String, u32)> {
+fn extract_bookmarks_from_doc(doc: &Document) -> Vec<Bookmark> {
     let pages = doc.get_pages();
     if pages.is_empty() {
         return Vec::new();
@@ -1043,7 +1076,7 @@ fn extract_bookmarks_from_doc(doc: &Document) -> Vec<(String, u32)> {
         ordered_pages: &[ObjectId],
         named_dests: &HashMap<Vec<u8>, ObjectId>,
         visited: &mut HashSet<ObjectId>,
-        out: &mut Vec<(String, u32)>,
+        out: &mut Vec<Bookmark>,
         depth: usize,
     ) {
         if depth > 64 {
@@ -1098,23 +1131,24 @@ fn extract_bookmarks_from_doc(doc: &Document) -> Vec<(String, u32)> {
 
             if !title.trim().is_empty() {
                 if let Some(p) = page_num {
-                    out.push((title, p));
+                    let mut bm = Bookmark::new(title, p);
+                    let child = dict.get(b"First").ok().and_then(|o| o.as_reference().ok());
+                    if child.is_some() {
+                        walk(
+                            doc,
+                            child,
+                            page_id_to_num,
+                            ordered_pages,
+                            named_dests,
+                            visited,
+                            &mut bm.children,
+                            depth + 1,
+                        );
+                    }
+                    out.push(bm);
                 }
             }
 
-            let child = dict.get(b"First").ok().and_then(|o| o.as_reference().ok());
-            if child.is_some() {
-                walk(
-                    doc,
-                    child,
-                    page_id_to_num,
-                    ordered_pages,
-                    named_dests,
-                    visited,
-                    out,
-                    depth + 1,
-                );
-            }
             cur = dict.get(b"Next").ok().and_then(|o| o.as_reference().ok());
         }
     }
@@ -5116,12 +5150,13 @@ pub fn split_pdf_advanced_cancellable(
         SplitMode::ByBookmarks => {
             check_cancel(cancel)?;
             let info = inspect_pdf(input)?;
-            if info.bookmarks.is_empty() {
+            // Flatten the bookmarks tree to get all page numbers
+            let flat_bookmarks = flatten_bookmarks(&info.bookmarks);
+            if flat_bookmarks.is_empty() {
                 bail!("This PDF has no bookmarks/outlines to split by.");
             }
             let total = info.page_count as u32;
-            let mut starts: Vec<u32> = info
-                .bookmarks
+            let mut starts: Vec<u32> = flat_bookmarks
                 .iter()
                 .map(|(_, p)| (*p).clamp(1, total))
                 .collect();
@@ -5731,7 +5766,7 @@ mod tests {
         .unwrap();
         let bi = inspect_pdf(&bm_pdf).unwrap();
         assert_eq!(
-            bi.bookmarks,
+            flatten_bookmarks(&bi.bookmarks),
             vec![("Intro — 序章".to_string(), 1), ("Page Two".to_string(), 2)]
         );
         assert!(edit_bookmarks(&meta_pdf, &bm_pdf, &[("Bad".into(), 99)]).is_err());
