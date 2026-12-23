@@ -310,6 +310,14 @@ fn rotated_dims(size: (f32, f32), rotation: u16) -> (f32, f32) {
 }
 
 impl ViewerState {
+    #[cfg(test)]
+    pub(crate) fn set_layout_fixture(&mut self, path: PathBuf, pages: usize) {
+        self.path = Some(path);
+        self.page_sizes = vec![(595.0, 842.0); pages];
+        self.total_pages = pages;
+    }
+
+
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen
     }
@@ -733,7 +741,7 @@ impl ViewerState {
             .inner_margin(Margin::same(SP_24 as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height(height.max(280.0));
+                ui.set_min_height((height - 50.0).max(180.0));
                 ui.vertical_centered(|ui| {
                     ui.add_space(SP_24);
                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
@@ -818,7 +826,7 @@ impl ViewerState {
             .inner_margin(Margin::same(SP_24 as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height(height.max(240.0));
+                ui.set_min_height((height - 50.0).max(180.0));
                 ui.vertical_centered(|ui| {
                     ui.add_space(SP_32);
                     ui.spinner();
@@ -861,7 +869,7 @@ impl ViewerState {
                         self.apply_page_input();
                     }
                     self.page_input_has_focus = page_resp.has_focus();
-                    ui.label(theme::type_caption(format!("/ {total}"), t));
+                    ui.add(egui::Label::new(theme::type_caption(format!("/ {total}"), t)).extend());
                     let can_next = self.current_page + 1 < total;
                     if ui_kit::secondary_button(ui, "Next", can_next).clicked() {
                         self.jump_to_page((self.current_page + 1).min(total.saturating_sub(1)));
@@ -876,7 +884,7 @@ impl ViewerState {
                     {
                         self.zoom_by(1.0 / ZOOM_STEP);
                     }
-                    ui.label(theme::type_caption(format!("{:.0}%", scale_pct), t));
+                    ui.add(egui::Label::new(theme::type_caption(format!("{:.0}%", scale_pct), t)).extend());
                     if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom in (+)", |p, r, c| {
                         icons::paint_ui_icon(p, r, UiIcon::ZoomIn, c);
                     })
@@ -1055,9 +1063,9 @@ impl ViewerState {
             .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
             .inner_margin(Margin::same(SP_8 as i8))
             .show(ui, |ui| {
-                ui.set_width((width - 16.0).max(120.0));
-                ui.set_min_height((height - 16.0).max(120.0));
-                ui.set_max_height((height - 16.0).max(120.0));
+                ui.set_width((width - 18.0).max(120.0));
+                ui.set_min_height((height - 18.0).max(120.0));
+                ui.set_max_height((height - 18.0).max(120.0));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         let heading = match self.sidebar_tab {
@@ -1449,7 +1457,8 @@ impl ViewerState {
                 "\u{2014}".to_string()
             }
         );
-        ui.label(theme::type_caption(info, t));
+        let shown = ui_kit::ellipsize_px(ui, &info, &theme::font_caption(), ui.available_width());
+        ui.label(theme::type_caption(shown, t)).on_hover_text(info);
         ui.add_space(SP_8);
 
         // The pages area fills the remaining viewport so the continuous page

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use crate::icons::{self, IconKind, UiIcon};
 use crate::theme::{
-    self, CONTROL_H, ICON_MD, ICON_SM, ICON_TOOL, INPUT_PAD_X, RADIUS_CARD, RADIUS_CONTROL, SP_12,
+    self, CONTROL_H, ICON_MD, ICON_SM, INPUT_PAD_X, RADIUS_CARD, RADIUS_CONTROL, SP_12,
     SP_16, SP_20, SP_24, SP_32, SP_4, SP_8,
 };
 use egui::{
@@ -728,7 +728,7 @@ pub fn password_input(
         .show(ui, |ui| {
             ui.set_min_height(CONTROL_H);
             ui.horizontal(|ui| {
-                let edit_w = (ui.available_width() - 32.0).max(60.0);
+                let edit_w = (ui.available_width() - 28.0 - ui.spacing().item_spacing.x).max(60.0);
                 let resp = ui.add_sized(
                     [edit_w, CONTROL_H - 4.0],
                     egui::TextEdit::singleline(value)
@@ -855,240 +855,171 @@ pub fn elevated_card<R>(ui: &mut Ui, pad: i8, add_contents: impl FnOnce(&mut Ui)
         .inner
 }
 
-/// Category card with visible `#DDD9D3` hairline border, subtle `#FFF9F5` + `#C95D32` hover response.
-pub fn category_card<R>(
-    ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
-    outer_width: f32,
-    is_active: bool,
-    add_contents: impl FnOnce(&mut Ui, f32) -> R,
-) -> R {
-    let t = theme::tokens(ui.ctx());
-    let pad = SP_16 as i8;
-    let inner_w = (outer_width - SP_32 - 2.0).max(120.0);
-    let card_id = ui.id().with(("cat_card_hov", &id_salt));
-    let was_hov = ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(card_id))
-        .unwrap_or(false);
-    let bg = if t.dark {
-        t.surface
-    } else {
-        let paper = Color32::from_rgb(0xF8, 0xF6, 0xE9);
-        if is_active || was_hov {
-            lerp_color(paper, t.card_hover_bg, 0.30)
-        } else {
-            paper
-        }
-    };
-    let stroke = if is_active {
-        Stroke::new(1.0_f32, t.accent_border)
-    } else if was_hov {
-        Stroke::new(1.0_f32, t.accent)
-    } else {
-        t.hairline()
-    };
-    let fr = Frame::new()
-        .fill(bg)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .shadow(t.shadow_soft())
-        .inner_margin(Margin::same(pad))
-        .show(ui, |ui| {
-            ui.set_width(inner_w);
-            ui.vertical(|ui| add_contents(ui, inner_w)).inner
-        });
-    let hov = ui.rect_contains_pointer(fr.response.rect);
-    ui.ctx().data_mut(|d| d.insert_temp(card_id, hov));
-    fr.inner
-}
-
-/// Shared tool row inside category cards: bordered card with a 26px icon tile, aligned label, far-right star.
 pub fn tool_row(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     width: f32,
     icon: IconKind,
     title: &str,
-    tooltip: &str,
+    description: &str,
     is_fav: bool,
+    color: Color32,
 ) -> (bool, bool) {
     let t = theme::tokens(ui.ctx());
-    let row_h = theme::TOOL_ROW_MIN_H;
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(width.max(100.0), row_h), Sense::click());
-    let hovered = resp.hovered();
-    let star_r =
-        Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::splat(16.0));
-    let star_resp = ui
-        .interact(star_r, ui.id().with(&id_salt), Sense::click())
-        .on_hover_text(if is_fav {
-            "Remove from Favorites"
-        } else {
-            "Add to Favorites"
-        });
-    let star_hov = star_resp.hovered();
-
-    let hot = hovered || star_hov;
-    let hover_t =
-        ui.ctx()
-            .animate_bool_with_time(resp.id.with("tool_row_hov"), hot, theme::ANIM_FAST_S);
-    let k = theme::ease_out_cubic(hover_t);
-    let card_radius = CornerRadius::same(RADIUS_CONTROL + 2);
-    ui.painter().rect(
+    let detailed = width >= 340.0;
+    let (r, _) = ui.allocate_exact_size(
+        Vec2::new(width, if detailed { 56.0 } else { 42.0 }),
+        Sense::hover(),
+    );
+    let id = ui.id().with(id_salt);
+    let star = Rect::from_center_size(r.right_center() - Vec2::new(17.0, 0.0), Vec2::splat(32.0));
+    let open = ui.interact(
+        Rect::from_min_max(r.min, r.max - Vec2::new(34.0, 0.0)),
+        id,
+        Sense::click(),
+    );
+    let pin = ui.interact(star, id.with("favorite"), Sense::click());
+    let hot = open.hovered() || pin.hovered() || open.has_focus() || pin.has_focus();
+    let k = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hover"), hot, theme::ANIM_FAST_S);
+    let p = ui.painter();
+    p.rect_filled(
         r,
-        card_radius,
-        if t.dark {
-            lerp_color(t.surface_elevated, t.card_hover_bg, k)
-        } else {
-            let palette = [
-                Color32::from_rgb(0xEE, 0xE9, 0xFF),
-                Color32::from_rgb(0xE3, 0xF5, 0xFF),
-                Color32::from_rgb(0xE7, 0xF9, 0xE8),
-                Color32::from_rgb(0xFF, 0xED, 0xDD),
-                Color32::from_rgb(0xFF, 0xE9, 0xF2),
-                Color32::from_rgb(0xF4, 0xF8, 0xD8),
-            ];
-            let seed = title
-                .bytes()
-                .fold(0usize, |n, b| n.wrapping_add(b as usize));
-            lerp_color(palette[seed % palette.len()], t.surface_elevated, k * 0.32)
-        },
-        Stroke::new(1.0_f32, lerp_color(t.border, icons::tool_color(icon), k)),
-        StrokeKind::Middle,
+        8,
+        lerp_color(t.surface, color, k * if t.dark { 0.14 } else { 0.075 }),
     );
-    if resp.has_focus() {
-        ui.painter()
-            .rect_stroke(r, card_radius, t.focus_ring(), StrokeKind::Middle);
+    if open.has_focus() || pin.has_focus() {
+        p.rect_stroke(
+            if pin.has_focus() { star } else { r },
+            8,
+            t.focus_ring(),
+            StrokeKind::Inside,
+        );
     }
-
-    // Fixed 26px icon tile so every tool name aligns on the exact same x-coordinate
-    let ic_box =
-        Rect::from_center_size(Pos2::new(r.left() + 19.0, r.center().y), Vec2::splat(26.0));
-    ui.painter().rect_filled(
-        ic_box,
-        CornerRadius::same(RADIUS_CONTROL),
-        icons::tool_color(icon).linear_multiply(0.16),
+    icons::paint_library(
+        p,
+        r.left_center() + Vec2::new(22.0, 0.0),
+        icons::LibraryIcon::Tool(icon),
+        18.0,
+        color,
     );
-    icons::paint_icon_mono(
-        ui.painter(),
-        Rect::from_center_size(ic_box.center(), Vec2::splat(ICON_SM)),
-        icon,
-        icons::tool_color(icon),
-    );
-
-    let text_x = ic_box.right() + SP_8;
-    let max_tw = (star_r.left() - text_x - SP_8).max(40.0);
-    let shown = ellipsize_px(ui, title, &theme::font_body(), max_tw);
-    ui.painter().text(
-        Pos2::new(text_x, r.center().y),
+    let text = r.left_center() + Vec2::new(43.0, 0.0);
+    let max = star.left() - text.x - 4.0;
+    let shown = ellipsize_px(ui, title, &theme::font_body(), max);
+    let truncated = shown != title;
+    p.text(
+        text - Vec2::new(0.0, if detailed { 10.0 } else { 0.0 }),
         Align2::LEFT_CENTER,
         shown,
         theme::font_body(),
         t.text_primary,
     );
-
-    // Far-right favorite star: rust when active, muted gray on hover or inactive
-    if is_fav || hovered || star_hov {
-        icons::paint_star(
-            ui.painter(),
-            star_r.shrink(2.0),
-            is_fav,
-            if is_fav { t.accent } else { t.text_muted },
+    if detailed {
+        p.text(
+            text + Vec2::new(0.0, 10.0),
+            Align2::LEFT_CENTER,
+            ellipsize_px(ui, description, &theme::font_caption(), max),
+            theme::font_caption(),
+            t.text_secondary,
         );
     }
-
-    let star_clicked = star_resp.clicked();
-    let row_clicked = if star_clicked {
-        false
-    } else if !tooltip.is_empty() {
-        resp.on_hover_text(tooltip).clicked()
-    } else {
-        resp.clicked()
-    };
-    if hot {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if is_fav {
+        icons::paint_star(p, star.shrink(7.0), true, t.accent);
+    } else if hot {
+        icons::paint_library(
+            p,
+            star.center(),
+            icons::LibraryIcon::Star,
+            16.0,
+            t.text_secondary,
+        );
     }
-    (row_clicked, star_clicked)
+    let open = if truncated {
+        open.on_hover_text(title)
+    } else {
+        open
+    };
+    let pin = pin.on_hover_text(if is_fav {
+        "Remove from Favorites"
+    } else {
+        "Add to Favorites"
+    });
+    (
+        open.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked(),
+        pin.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked(),
+    )
 }
 
-/// Shared 2×2 Quick Action tile: equal height, bordered card, 16px pad, fixed 36px icon container, calm rust hover/active.
 pub fn quick_action_tile(
     ui: &mut Ui,
     width: f32,
-    height: f32,
     icon: IconKind,
     title: &str,
     subtitle: &str,
-    highlighted: bool,
 ) -> bool {
     let t = theme::tokens(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(width.max(120.0), height.max(60.0)),
-        Sense::click(),
-    );
-    let hovered = resp.hovered();
-    let hover_t =
-        ui.ctx()
-            .animate_bool_with_time(resp.id.with("qa_hov"), hovered, theme::ANIM_FAST_S);
-    let k = theme::ease_out_cubic(hover_t);
-    let base_bg = if highlighted {
-        t.accent_soft
-    } else {
-        t.surface_elevated
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 118.0), Sense::click());
+    let p = ui.painter();
+    let base = match icon {
+        IconKind::Organize => Color32::from_rgb(100, 77, 220),
+        IconKind::Merge => Color32::from_rgb(14, 137, 115),
+        IconKind::Compress => Color32::from_rgb(212, 97, 37),
+        _ => Color32::from_rgb(43, 110, 213),
     };
-    let base_stroke = if highlighted {
-        t.accent_border
+    let ink = if t.dark {
+        lerp_color(base, Color32::WHITE, 0.4)
     } else {
-        t.border
+        base
     };
-    let radius = CornerRadius::same(RADIUS_CARD);
-    ui.painter().rect(
-        rect,
-        radius,
-        lerp_color(base_bg, t.accent_soft, k),
-        Stroke::new(1.0_f32, lerp_color(base_stroke, t.accent, k)),
-        StrokeKind::Middle,
+    let hot = resp.hovered() || resp.has_focus();
+    let k = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("lift"), hot, theme::ANIM_FAST_S);
+    p.rect(
+        r,
+        RADIUS_CARD,
+        lerp_color(t.surface, ink, k * 0.05),
+        Stroke::new(1.0_f32, lerp_color(t.border, ink, k)),
+        StrokeKind::Inside,
     );
-    if resp.has_focus() {
-        ui.painter()
-            .rect_stroke(rect, radius, t.focus_ring(), StrokeKind::Middle);
+    let origin = r.min + Vec2::splat(16.0);
+    let tile = Rect::from_min_size(origin, Vec2::splat(36.0));
+    p.rect_filled(
+        tile,
+        10,
+        lerp_color(t.surface, ink, if t.dark { 0.18 } else { 0.10 }),
+    );
+    icons::paint_shortcut(p, tile.center(), icon, ink);
+    let arrow = r.right_top() + Vec2::new(-23.0 + k * 2.0, 23.0 - k * 2.0);
+    let stroke = Stroke::new(1.4_f32, lerp_color(t.border_strong, ink, k));
+    p.line_segment(
+        [arrow + Vec2::new(-5.0, 5.0), arrow + Vec2::new(5.0, -5.0)],
+        stroke,
+    );
+    p.line(
+        vec![
+            arrow + Vec2::splat(-5.0),
+            arrow + Vec2::new(5.0, -5.0),
+            arrow + Vec2::splat(5.0),
+        ],
+        stroke,
+    );
+    for (dy, label, size, color) in [
+        (55.0, title, 15.0, t.text_primary),
+        (77.0, subtitle, 12.5, t.text_secondary),
+    ] {
+        let font = FontId::proportional(size);
+        p.text(
+            origin + Vec2::new(0.0, dy),
+            Align2::LEFT_CENTER,
+            ellipsize_px(ui, label, &font, width - 32.0),
+            font,
+            color,
+        );
     }
-
-    // Fixed 36px icon container with 16px left padding
-    let ic_box = Rect::from_min_size(
-        Pos2::new(rect.left() + SP_16, rect.center().y - 18.0),
-        Vec2::splat(36.0),
-    );
-    ui.painter().rect_filled(
-        ic_box,
-        CornerRadius::same(RADIUS_CONTROL + 2),
-        icons::tool_color(icon).linear_multiply(0.16 + k * 0.10),
-    );
-    icons::paint_icon_mono(
-        ui.painter(),
-        Rect::from_center_size(ic_box.center(), Vec2::splat(ICON_TOOL)),
-        icon,
-        icons::tool_color(icon),
-    );
-
-    let tx = ic_box.right() + SP_12;
-    let max_tw = (rect.right() - SP_16 - tx).max(40.0);
-    let shown_title = ellipsize_px(ui, title, &theme::font_body(), max_tw);
-    let shown_sub = ellipsize_px(ui, subtitle, &theme::font_caption(), max_tw);
-    ui.painter().text(
-        Pos2::new(tx, rect.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        shown_title,
-        theme::font_body(),
-        t.text_primary,
-    );
-    ui.painter().text(
-        Pos2::new(tx, rect.center().y + 9.0),
-        Align2::LEFT_CENTER,
-        shown_sub,
-        theme::font_caption(),
-        t.text_secondary,
-    );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
 }
@@ -1398,159 +1329,179 @@ pub fn confirm_dialog(
 // 11. DropZone & EmptyState
 // =============================================================================
 
-/// Hero drop zone with centered upload icon, title, description, and primary Add Files CTA.
-pub fn drop_zone_hero(
-    ui: &mut Ui,
-    width: f32,
-    min_height: f32,
-    title: &str,
-    subtitle: &str,
-    button_label: &str,
-) -> bool {
-    let t = theme::tokens(ui.ctx());
-    let h = min_height.max(220.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width.max(200.0), h), Sense::click());
-    let file_hover = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-    let bg = if file_hover {
-        t.accent_soft
-    } else if resp.hovered() {
-        t.card_hover_bg
-    } else {
-        t.surface_elevated
-    };
-    let border_col = if file_hover || resp.hovered() {
-        t.accent
-    } else {
-        t.border
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(RADIUS_CARD), bg);
-    draw_dashed_rect(
-        painter,
-        rect.shrink(1.0),
-        6.0,
-        5.0,
-        Stroke::new(1.0_f32, border_col),
+/// The whole banner is a file picker and reflects native drag feedback.
+pub fn drop_zone_hero(ui: &mut Ui, width: f32) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 184.0), Sense::click());
+    let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
+    let hot = dragging || resp.hovered() || resp.has_focus();
+    let p = ui.painter();
+    let ink = Color32::from_rgb(70, 58, 193);
+    let white = Color32::WHITE;
+    p.rect_filled(
+        r,
+        16,
+        if hot {
+            Color32::from_rgb(75, 64, 204)
+        } else {
+            ink
+        },
     );
-
-    let cy = rect.center().y;
-    let badge_rect =
-        Rect::from_center_size(Pos2::new(rect.center().x, cy - 52.0), Vec2::splat(40.0));
-    painter.rect(
-        badge_rect,
-        CornerRadius::same(RADIUS_CONTROL + 2),
-        t.accent_soft,
-        Stroke::new(1.0_f32, t.accent_border),
-        StrokeKind::Middle,
-    );
-    icons::paint_ui_icon(painter, badge_rect.shrink(10.0), UiIcon::Upload, t.accent);
-
-    painter.text(
-        Pos2::new(rect.center().x, cy - 12.0),
-        Align2::CENTER_CENTER,
-        title,
-        theme::font_section_lg(),
-        t.text_primary,
-    );
-    painter.text(
-        Pos2::new(rect.center().x, cy + 12.0),
-        Align2::CENTER_CENTER,
-        subtitle,
-        theme::font_caption(),
-        t.text_secondary,
-    );
-
-    let btn_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, cy + 50.0),
-        Vec2::new(136.0, CONTROL_H),
-    );
-    let btn_resp = ui.interact(btn_rect, resp.id.with("hero_add_btn"), Sense::click());
-    let btn_bg = if btn_resp.is_pointer_button_down_on() {
-        t.accent_pressed
-    } else if btn_resp.hovered() {
-        t.accent_hover
-    } else {
-        t.accent
-    };
-    painter.rect_filled(btn_rect, CornerRadius::same(RADIUS_CONTROL), btn_bg);
-    let galley = painter.layout_no_wrap(button_label.to_owned(), theme::font_body(), t.accent_fg);
-    let total_w = ICON_SM + 6.0 + galley.size().x;
-    let start_x = btn_rect.center().x - total_w * 0.5;
-    let icon_r = Rect::from_center_size(
-        Pos2::new(start_x + ICON_SM * 0.5, btn_rect.center().y),
-        Vec2::splat(ICON_SM),
-    );
-    icons::paint_ui_icon(painter, icon_r, UiIcon::Plus, t.accent_fg);
-    painter.text(
-        Pos2::new(start_x + ICON_SM + 6.0, btn_rect.center().y),
+    let x = r.left() + 32.0;
+    let at = |y| Pos2::new(x, r.top() + y);
+    p.text(
+        at(43.0),
         Align2::LEFT_CENTER,
-        button_label,
-        theme::font_body(),
-        t.accent_fg,
+        if dragging {
+            "Drop to open"
+        } else {
+            "Your PDF workspace"
+        },
+        FontId::proportional(28.0),
+        white,
     );
-
-    if resp.hovered() || btn_resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    p.text(
+        at(78.0),
+        Align2::LEFT_CENTER,
+        "Drag a PDF here or open one from your device.",
+        FontId::proportional(14.0),
+        Color32::from_rgb(225, 224, 255),
+    );
+    let btn = Rect::from_min_size(at(111.0), Vec2::new(134.0, 41.0));
+    p.rect_filled(btn, 9, white);
+    icons::paint_ui_icon(
+        p,
+        Rect::from_center_size(btn.left_center() + Vec2::new(24.0, 0.0), Vec2::splat(19.0)),
+        UiIcon::Upload,
+        ink,
+    );
+    p.text(
+        btn.center() + Vec2::new(10.0, 0.0),
+        Align2::CENTER_CENTER,
+        "Open PDF",
+        FontId::proportional(14.0),
+        ink,
+    );
+    if width > 550.0 {
+        let c = r.right_center() - Vec2::new((width * 0.19).clamp(112.0, 235.0), 0.0);
+        let art = p.with_clip_rect(r.shrink2(Vec2::new(16.0, 0.0)));
+        for radius in [84.0, 119.0, 160.0, 208.0, 265.0, 332.0] {
+            if radius < width - 390.0 - (r.right() - c.x) {
+                art.circle_stroke(
+                    c,
+                    radius,
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+                );
+            }
+        }
+        for (dx, angle, color) in [
+            (-32.0, -0.32, Color32::from_rgb(137, 129, 244)),
+            (32.0, 0.32, Color32::from_rgb(181, 183, 255)),
+            (0.0, 0.08, white),
+        ] {
+            let rot = egui::emath::Rot2::from_angle(angle);
+            let point = |x, y| {
+                c + Vec2::new(dx, if dx == 0.0 { -4.0 } else { 5.0 }) + rot * Vec2::new(x, y)
+            };
+            art.add(egui::Shape::convex_polygon(
+                vec![
+                    point(-42.0, -55.0),
+                    point(19.0, -55.0),
+                    point(42.0, -32.0),
+                    point(42.0, 55.0),
+                    point(-42.0, 55.0),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            if dx == 0.0 {
+                art.add(egui::Shape::convex_polygon(
+                    vec![point(19.0, -55.0), point(42.0, -32.0), point(19.0, -32.0)],
+                    Color32::from_rgb(210, 211, 255),
+                    Stroke::NONE,
+                ));
+                for (y, end) in [(6.0, 25.0), (18.0, 25.0), (30.0, 9.0)] {
+                    art.line_segment(
+                        [point(-25.0, y), point(end, y)],
+                        Stroke::new(4.0_f32, Color32::from_rgb(201, 204, 246)),
+                    );
+                }
+                let tag = Rect::from_center_size(point(-21.0, -17.0), Vec2::new(60.0, 28.0));
+                art.rect_filled(tag, 6, Color32::from_rgb(230, 68, 91));
+                art.text(
+                    tag.center(),
+                    Align2::CENTER_CENTER,
+                    "PDF",
+                    FontId::proportional(16.0),
+                    white,
+                );
+            }
+        }
     }
-    resp.clicked() || btn_resp.clicked()
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 pub fn drop_zone(ui: &mut Ui, width: f32, height: f32, title: &str, subtitle: &str) -> bool {
     let t = theme::tokens(ui.ctx());
-    let (rect, resp) = ui.allocate_exact_size(
-        Vec2::new(width.max(180.0), height.max(140.0)),
-        Sense::click(),
-    );
-    let file_hover = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-    let bg = if file_hover {
-        t.accent_soft
-    } else if resp.hovered() {
-        t.card_hover_bg
-    } else {
-        t.surface_elevated
-    };
-    let border_col = if file_hover || resp.hovered() {
-        t.accent
-    } else {
-        t.border
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(RADIUS_CARD), bg);
-    draw_dashed_rect(
-        painter,
-        rect.shrink(1.0),
-        6.0,
-        5.0,
-        Stroke::new(1.0_f32, border_col),
-    );
-
-    let badge_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.center().y - 26.0),
-        Vec2::splat(36.0),
-    );
-    painter.rect(
-        badge_rect,
-        CornerRadius::same(RADIUS_CONTROL + 2),
-        t.accent_soft,
-        Stroke::new(1.0_f32, t.accent_border),
-        StrokeKind::Middle,
-    );
-    icons::paint_ui_icon(painter, badge_rect.shrink(9.0), UiIcon::Upload, t.accent);
-
-    painter.text(
-        Pos2::new(rect.center().x, rect.center().y + 12.0),
-        Align2::CENTER_CENTER,
+    let compact = height < 220.0;
+    let width = width.min(ui.available_width());
+    let p = ui.painter().clone();
+    let wrap =
+        |text: &str, font, color| p.layout(text.to_owned(), font, color, (width - 40.0).max(1.0));
+    let heading = wrap(
         title,
-        theme::font_card_title(),
+        FontId::proportional(if compact { 15.0 } else { 19.0 }),
         t.text_primary,
     );
-    painter.text(
-        Pos2::new(rect.center().x, rect.center().y + 34.0),
-        Align2::CENTER_CENTER,
-        subtitle,
-        theme::font_caption(),
-        t.text_secondary,
+    let detail = wrap(subtitle, theme::font_caption(), t.text_secondary);
+    let side = if compact { 36.0 } else { 52.0 };
+    let content =
+        side + 18.0 + heading.size().y + detail.size().y + if compact { 0.0 } else { 56.0 };
+    let (r, resp) =
+        ui.allocate_exact_size(Vec2::new(width, height.max(content + 32.0)), Sense::click());
+    let hot = resp.hovered() || resp.has_focus() || ui.input(|i| !i.raw.hovered_files.is_empty());
+    p.rect(
+        r,
+        RADIUS_CARD,
+        if hot { t.card_hover_bg } else { t.surface },
+        Stroke::new(1.0_f32, if hot { t.accent } else { t.border }),
+        StrokeKind::Inside,
     );
+    let center = |dy| r.center() + Vec2::new(0.0, dy - content * 0.5);
+    let tile = Rect::from_center_size(center(side * 0.5), Vec2::splat(side));
+    p.rect_filled(tile, 12, t.accent_soft);
+    icons::paint_ui_icon(&p, tile.shrink(side * 0.24), UiIcon::Upload, t.accent);
+    let mut y = side + 12.0;
+    for galley in [heading, detail] {
+        let size = galley.size();
+        p.galley(
+            center(y) - Vec2::new(size.x * 0.5, 0.0),
+            galley,
+            t.text_primary,
+        );
+        y += size.y + 6.0;
+    }
+    if !compact {
+        let btn = Rect::from_center_size(center(content - 18.0), Vec2::new(132.0, 36.0));
+        p.rect_filled(
+            btn,
+            RADIUS_CONTROL,
+            if hot { t.accent_hover } else { t.accent },
+        );
+        icons::paint_ui_icon(
+            &p,
+            Rect::from_center_size(btn.left_center() + Vec2::new(23.0, 0.0), Vec2::splat(17.0)),
+            UiIcon::Folder,
+            t.accent_fg,
+        );
+        p.text(
+            btn.center() + Vec2::new(10.0, 0.0),
+            Align2::CENTER_CENTER,
+            "Browse files",
+            theme::font_body(),
+            t.accent_fg,
+        );
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
 }
@@ -1602,21 +1553,17 @@ pub fn empty_state(
 pub fn tool_header(ui: &mut Ui, icon: IconKind, title: &str, description: &str) {
     let t = theme::tokens(ui.ctx());
     ui.horizontal(|ui| {
-        let (br, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-        ui.painter().rect_filled(
-            br,
-            CornerRadius::same(RADIUS_CONTROL + 2),
-            icons::tool_color(icon).linear_multiply(0.16),
-        );
-        ui.painter().rect_stroke(
-            br,
-            CornerRadius::same(RADIUS_CONTROL + 2),
-            Stroke::new(1.0_f32, t.accent_border),
-            StrokeKind::Middle,
-        );
-        icons::paint_icon_mono(ui.painter(), br.shrink(8.0), icon, icons::tool_color(icon));
-        ui.add_space(SP_12);
+        ui.spacing_mut().item_spacing.x = SP_12;
+        let (br, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+        ui.painter().rect_filled(br, RADIUS_CARD, t.accent_soft);
+        match icon {
+            IconKind::Organize | IconKind::Merge | IconKind::Compress | IconKind::PdfToImages => {
+                icons::paint_shortcut(ui.painter(), br.center(), icon, t.accent)
+            }
+            _ => icons::paint_icon_mono(ui.painter(), br.shrink(11.0), icon, t.accent),
+        }
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = SP_4;
             ui.label(theme::type_page_title(title, t));
             if !description.is_empty() {
                 ui.label(theme::type_body_secondary(description, t));
@@ -1627,57 +1574,51 @@ pub fn tool_header(ui: &mut Ui, icon: IconKind, title: &str, description: &str) 
 
 pub fn file_header(ui: &mut Ui, name: &str, meta_line: &str) -> (bool, bool) {
     let t = theme::tokens(ui.ctx());
-    let mut change = false;
-    let mut clear = false;
-    Frame::new()
-        .fill(t.surface)
-        .stroke(t.hairline())
-        .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .shadow(t.shadow_soft())
-        .inner_margin(Margin::same(SP_16 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (irect, _) =
-                    ui.allocate_exact_size(Vec2::splat(theme::CAT_ICON_BOX), Sense::hover());
-                ui.painter().rect(
-                    irect,
-                    CornerRadius::same(RADIUS_CONTROL),
-                    t.accent_soft,
-                    Stroke::new(1.0_f32, t.accent_border),
-                    StrokeKind::Middle,
-                );
-                icons::paint_ui_icon(ui.painter(), irect.shrink(7.0), UiIcon::File, t.accent);
-                ui.add_space(SP_8);
-                let avail = (ui.available_width() - 260.0).max(120.0);
-                let shown = ellipsize_px(ui, name, &theme::font_body(), avail);
-                let is_truncated = shown != name;
-                let lbl = ui.label(
-                    RichText::new(shown)
-                        .font(theme::font_body())
-                        .strong()
-                        .color(t.text_primary),
-                );
-                if is_truncated {
-                    lbl.on_hover_text(name);
-                }
-                if !meta_line.is_empty() {
-                    badge_pill(ui, meta_line, t.text_secondary, t.surface_subtle, t.border);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ghost_button(ui, "Clear", false, true).clicked() {
-                        clear = true;
+    let mut result = (false, false);
+    card(ui, 12, |ui| {
+        ui.horizontal(|ui| {
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+            ui.painter()
+                .rect_filled(tile, RADIUS_CONTROL, t.accent_soft);
+            icons::paint_ui_icon(ui.painter(), tile.shrink(8.0), UiIcon::File, t.accent);
+            let w = (ui.available_width() - 88.0).max(20.0);
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (text, font, color) in [
+                    (name, theme::font_body(), t.text_primary),
+                    (meta_line, theme::font_caption(), t.text_secondary),
+                ] {
+                    if !text.is_empty() {
+                        let shown = ellipsize_px(ui, text, &font, w);
+                        ui.label(RichText::new(shown).font(font).color(color))
+                            .on_hover_text(text);
                     }
-                    if ghost_button(ui, "Change", false, true).clicked() {
-                        change = true;
-                    }
-                });
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                result.1 = icon_button(ui, 32.0, false, true, true, "Clear document", |p, r, c| {
+                    icons::paint_ui_icon(p, r, UiIcon::X, c)
+                })
+                .clicked();
+                result.0 = icon_button(
+                    ui,
+                    32.0,
+                    false,
+                    true,
+                    false,
+                    "Choose another PDF",
+                    |p, r, c| icons::paint_ui_icon(p, r, UiIcon::Folder, c),
+                )
+                .clicked();
             });
         });
-    (change, clear)
+    });
+    result
 }
 
 pub struct FileRowOutput {
+    pub rect: Rect,
     pub clicked: bool,
     pub move_up: bool,
     pub move_down: bool,
@@ -1695,15 +1636,16 @@ pub fn file_row(
     reorderable: bool,
 ) -> FileRowOutput {
     let t = theme::tokens(ui.ctx());
+    let avail_w = ui.available_width().max(260.0);
+    let row_h = 46.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
     let mut out = FileRowOutput {
+        rect,
         clicked: false,
         move_up: false,
         move_down: false,
         remove: false,
     };
-    let avail_w = ui.available_width().max(260.0);
-    let row_h = 46.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     let hover_t = ui.ctx().animate_bool_with_time(
         ui.id().with(("frow_bg", index, name)),
@@ -1727,7 +1669,7 @@ pub fn file_row(
     let x_name = x_icon + 32.0;
     let act_w = if reorderable { 98.0 } else { 36.0 };
     let badge_w = if badge.is_some() { 84.0 } else { 0.0 };
-    let meta_w = if !meta.is_empty() && avail_w > 480.0 {
+    let meta_w = if !meta.is_empty() && avail_w > 480.0 + badge_w {
         130.0
     } else {
         0.0
@@ -1741,7 +1683,7 @@ pub fn file_row(
             0.0
         };
     let x_meta = x_badge - if meta_w > 0.0 { SP_12 + meta_w } else { 0.0 };
-    let max_name_w = (x_meta - x_name - SP_12).max(80.0);
+    let max_name_w = (x_meta - x_name - SP_12).max(0.0);
 
     let painter = ui.painter();
     painter.text(
@@ -1981,6 +1923,7 @@ pub fn tool_workspace(
             Vec2::new(left_w, avail_h),
             Layout::top_down(Align::LEFT),
             |ui| {
+                ui.spacing_mut().item_spacing.x = SP_8;
                 ui.set_width(left_w);
                 ui.set_min_height(avail_h);
                 left(ui);
@@ -1999,8 +1942,8 @@ pub fn tool_workspace(
                     .shadow(t.shadow_soft())
                     .inner_margin(Margin::same(SP_16 as i8))
                     .show(ui, |ui| {
-                        ui.set_width((right_w - SP_32).max(200.0));
-                        let inner_max_h = (avail_h - SP_32).max(160.0);
+                        ui.set_width(right_w - SP_32 - 2.0);
+                        let inner_max_h = (avail_h - SP_32 - 2.0).max(160.0);
                         ui.set_min_height(inner_max_h);
                         if !options_title.is_empty() {
                             ui.label(theme::type_section_title(options_title, t));
@@ -2037,7 +1980,7 @@ pub fn page_strip_header(ui: &mut Ui, title: &str, page_count: usize, zoom: &mut
     let t = theme::tokens(ui.ctx());
     ui.horizontal(|ui| {
         ui.label(theme::type_body_strong(title, t));
-        if page_count > 0 {
+        if page_count > 0 && ui.available_width() > 285.0 {
             badge_pill(
                 ui,
                 &format!(
@@ -2122,7 +2065,7 @@ pub fn thumbnail_tile(
     let fill = if is_dragging || selected {
         t.accent_soft
     } else {
-        t.surface_elevated
+        t.bg_app
     };
     let stroke = if selected {
         t.selection_ring()
@@ -2139,7 +2082,7 @@ pub fn thumbnail_tile(
         StrokeKind::Middle,
     );
 
-    let img_rect = card_rect.shrink(SP_4);
+    let img_rect = card_rect.shrink(SP_8);
     if let Some(tex) = texture {
         let tex_size = tex.size_vec2();
         let rot = rotation_deg.rem_euclid(360);

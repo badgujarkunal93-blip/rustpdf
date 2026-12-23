@@ -1169,3 +1169,127 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, _fallback
         }
     }
 }
+
+/// Larger line icons for the home shortcuts.
+pub fn paint_shortcut(p: &egui::Painter, c: Pos2, icon: IconKind, ink: Color32) {
+    let s = Stroke::new(1.7_f32, ink);
+    let pt = |x, y| c + Vec2::new(x, y);
+    let outline = |x, y, w, h| {
+        p.rect_stroke(
+            Rect::from_min_size(pt(x, y), Vec2::new(w, h)),
+            2,
+            s,
+            egui::StrokeKind::Middle,
+        );
+    };
+    match icon {
+        IconKind::Organize => {
+            for x in [-8.0, 2.0] {
+                for y in [-8.0, 2.0] {
+                    outline(x, y, 6.0, 6.0);
+                }
+            }
+        }
+        IconKind::Merge => {
+            p.line(
+                vec![pt(-8.0, 8.0), pt(-8.0, 5.0), pt(0.0, -2.0), pt(0.0, -9.0)],
+                s,
+            );
+            p.line(vec![pt(8.0, 8.0), pt(8.0, 5.0), pt(0.0, -2.0)], s);
+            p.line(vec![pt(-4.0, -5.0), pt(0.0, -9.0), pt(4.0, -5.0)], s);
+        }
+        IconKind::Compress => {
+            for i in [-1.0, 1.0] {
+                p.line_segment([pt(i * 9.0, i * 9.0), pt(i * 2.0, i * 2.0)], s);
+                p.line(
+                    vec![
+                        pt(i * 2.0, i * 8.0),
+                        pt(i * 2.0, i * 2.0),
+                        pt(i * 8.0, i * 2.0),
+                    ],
+                    s,
+                );
+            }
+        }
+        _ => {
+            outline(-9.0, -8.0, 18.0, 16.0);
+            p.circle_filled(pt(-4.0, -3.0), 1.7, ink);
+            p.line(vec![pt(-7.0, 7.0), pt(3.0, -2.0), pt(9.0, 4.0)], s);
+        }
+    }
+}
+
+/// Glyphs from the bundled subset of lucide-static 0.468.0.
+#[derive(Clone, Copy)]
+pub enum LibraryIcon {
+    Tool(IconKind),
+    Home,
+    Star,
+    Recent,
+    Organize,
+    Convert,
+    Optimize,
+    Security,
+    Batch,
+    Settings,
+}
+
+pub fn paint_library(
+    p: &egui::Painter,
+    center: Pos2,
+    icon: LibraryIcon,
+    size: f32,
+    color: Color32,
+) {
+    let glyph = match icon {
+        LibraryIcon::Tool(IconKind::Organize) => '\u{e104}', // layout-grid
+        LibraryIcon::Tool(IconKind::Merge) => '\u{e443}',    // merge
+        LibraryIcon::Tool(IconKind::Split) => '\u{e444}',    // split
+        LibraryIcon::Tool(IconKind::Compress) => '\u{e11e}', // minimize-2
+        LibraryIcon::Tool(IconKind::Protect) => '\u{e535}',  // lock-keyhole
+        LibraryIcon::Tool(IconKind::Unlock) => '\u{e536}',   // lock-keyhole-open
+        LibraryIcon::Tool(IconKind::Rotate) => '\u{e14c}',   // rotate-cw
+        LibraryIcon::Tool(IconKind::Remove) => '\u{e0cb}',   // file-minus-2
+        LibraryIcon::Tool(IconKind::Extract) => '\u{e0cc}',  // file-output
+        LibraryIcon::Tool(IconKind::Sort) => '\u{e04a}',     // arrow-down-up
+        LibraryIcon::Tool(IconKind::ImagesToPdf) => '\u{e5c8}', // images
+        LibraryIcon::Tool(IconKind::ExtractImages) => '\u{e540}', // image-down
+        LibraryIcon::Tool(IconKind::Watermark) => '\u{e3be}', // stamp
+        LibraryIcon::Tool(IconKind::PageNumbers) => '\u{e0f2}', // hash
+        LibraryIcon::Tool(IconKind::Overlay) => '\u{e52e}',  // layers-2
+        LibraryIcon::Tool(IconKind::Sign) => '\u{e5f6}',     // signature
+        LibraryIcon::Tool(IconKind::Crop) => '\u{e0af}',     // crop
+        LibraryIcon::Tool(IconKind::PagesPerSheet) => '\u{e12f}', // panels-top-left
+        LibraryIcon::Tool(IconKind::PageSize) => '\u{e2eb}', // scaling
+        LibraryIcon::Tool(IconKind::Flatten) => '\u{e52d}',  // layers
+        LibraryIcon::Tool(IconKind::RemoveMeta) => '\u{e0d2}', // file-x-2
+        LibraryIcon::Tool(IconKind::EditMeta) => '\u{e322}', // file-pen-line
+        LibraryIcon::Tool(IconKind::Bookmarks) => '\u{e064}', // bookmark
+        LibraryIcon::Tool(IconKind::Repair) => '\u{e1b0}',   // wrench
+        LibraryIcon::Tool(IconKind::Compare) => '\u{e09c}',  // columns-2
+        LibraryIcon::Tool(IconKind::WebOptimize) => '\u{e0eb}', // globe
+        LibraryIcon::Tool(IconKind::PdfToImages) => '\u{e0f9}', // image
+        LibraryIcon::Tool(IconKind::PdfToText) => '\u{e0d0}', // file-text
+        LibraryIcon::Tool(IconKind::View) => '\u{e063}',     // book-open
+        LibraryIcon::Tool(IconKind::Redact) => '\u{e28e}',   // eraser
+        LibraryIcon::Tool(IconKind::Upload) => '\u{e19d}',   // upload
+        LibraryIcon::Tool(IconKind::RustPdfLogo) => '\u{e0c4}', // file
+        LibraryIcon::Home => '\u{e0f8}',                     // house
+        LibraryIcon::Star => '\u{e179}',                     // star
+        LibraryIcon::Recent => '\u{e1f4}',                   // history
+        LibraryIcon::Organize => '\u{e12f}',                 // panels-top-left
+        LibraryIcon::Convert => '\u{e249}',                  // arrow-left-right
+        LibraryIcon::Optimize => '\u{e299}',                 // sliders-horizontal
+        LibraryIcon::Security => '\u{e1fe}',                 // shield-check
+        LibraryIcon::Batch => '\u{e52d}',                    // layers
+        LibraryIcon::Settings => '\u{e244}',                 // settings-2
+    };
+    let font = egui::FontId::new(size, egui::FontFamily::Name("lucide".into()));
+    p.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        glyph.to_string(),
+        font,
+        color,
+    );
+}

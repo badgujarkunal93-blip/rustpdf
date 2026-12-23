@@ -1,3 +1,4 @@
+use crate::icons::LibraryIcon;
 use crate::icons::{self, IconKind, UiIcon};
 use crate::pdf_engine::{self, Bookmark, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo, PdfMetadata, SortMode};
 use crate::theme::{self, SP_12, SP_16, SP_20, SP_24, SP_28, SP_32, SP_4, SP_8};
@@ -84,7 +85,7 @@ pub enum Tool {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum HomeFilter {
     All,
     Favorites,
@@ -174,7 +175,7 @@ struct PreviewTask {
     rx: mpsc::Receiver<Result<crate::pdf_preview::PreviewBundle, String>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Category {
     Organize,
     Convert,
@@ -188,27 +189,27 @@ impl Category {
             Category::Organize => "Organize & Split",
             Category::Convert => "Convert & Create",
             Category::Security => "Security & Sign",
-            Category::Optimize => "Optimize & Advanced",
+            Category::Optimize => "Optimize & Edit",
         }
     }
 
-    fn icon(self) -> IconKind {
-        match self {
-            Category::Organize => IconKind::Organize,
-            Category::Convert => IconKind::ImagesToPdf,
-            Category::Security => IconKind::Protect,
-            Category::Optimize => IconKind::Compress,
-        }
+    fn style(self, dark: bool) -> (LibraryIcon, Color32) {
+        let (icon, color) = match self {
+            Self::Organize => (LibraryIcon::Organize, Color32::from_rgb(96, 76, 210)),
+            Self::Convert => (LibraryIcon::Convert, Color32::from_rgb(11, 128, 116)),
+            Self::Optimize => (LibraryIcon::Optimize, Color32::from_rgb(190, 88, 29)),
+            Self::Security => (LibraryIcon::Security, Color32::from_rgb(43, 103, 192)),
+        };
+        (
+            icon,
+            if dark {
+                ui_kit::lerp_color(color, Color32::WHITE, 0.42)
+            } else {
+                color
+            },
+        )
     }
 
-    fn desc(self) -> &'static str {
-        match self {
-            Category::Organize => "Arrange, merge, split, and rotate pages.",
-            Category::Convert => "Convert files and add stamps or numbers.",
-            Category::Security => "Sign, encrypt, redact, and strip metadata.",
-            Category::Optimize => "Shrink size, inspect, crop, and repair.",
-        }
-    }
 }
 
 struct ToolCardMeta {
@@ -401,7 +402,7 @@ const ALL_TOOLS: &[ToolCardMeta] = &[
         desc: "Wipe Author, Info & XMP tags",
         badge: None,
     },
-    // Optimize & Advanced
+    // Optimize & Edit
     ToolCardMeta {
         tool: Tool::Compress,
         cat: Category::Optimize,
@@ -3163,6 +3164,10 @@ impl RustPdfApp {
 }
 
 impl eframe::App for RustPdfApp {
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Rgba::from(visuals.panel_fill).to_array()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Keep ThemeMode::System synchronized with OS preference
         if self.config.theme_mode == crate::config::ThemeMode::System {
@@ -3295,7 +3300,7 @@ impl eframe::App for RustPdfApp {
 
         // 1. Studio top bar with centered search and aligned utility controls
         if !viewer_fullscreen {
-        egui::TopBottomPanel::top("top_bar")
+        egui::TopBottomPanel::top("top_bar").show_separator_line(false)
             .exact_height(theme::TOPBAR_H)
             .frame(
                 Frame::new()
@@ -3303,8 +3308,7 @@ impl eframe::App for RustPdfApp {
                     .inner_margin(Margin::symmetric(
                         if ctx.screen_rect().width() < 1120.0 { SP_16 as i8 } else { SP_32 as i8 },
                         0,
-                    ))
-                    .stroke(t.hairline_soft()),
+                    )),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -3314,14 +3318,6 @@ impl eframe::App for RustPdfApp {
                         brand_rect,
                         CornerRadius::same(theme::RADIUS_CONTROL),
                         t.accent,
-                    );
-                    ui.painter().rect_filled(
-                        Rect::from_min_size(
-                            Pos2::new(brand_rect.left(), brand_rect.top() + 8.0),
-                            Vec2::new(3.0, brand_rect.height() - 16.0),
-                        ),
-                        CornerRadius::same(2),
-                        Color32::from_rgb(0xF2, 0xB8, 0x5B),
                     );
                     icons::paint_icon_mono(
                         ui.painter(),
@@ -3450,295 +3446,224 @@ impl eframe::App for RustPdfApp {
         // 3. Left navigation rail with clear active states and equal row heights
         if !viewer_fullscreen {
         let compact_sidebar = ctx.screen_rect().width() < 1040.0;
-        let sidebar_w = if compact_sidebar {
-            theme::SIDEBAR_RAIL_W
-        } else {
-            theme::SIDEBAR_W
-        };
-        egui::SidePanel::left("studio_sidebar")
-            .exact_width(sidebar_w)
-            .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(t.bg_sidebar)
-                    .inner_margin(Margin::symmetric(if compact_sidebar { 10 } else { 12 }, 16))
-                    .stroke(t.hairline_soft()),
-            )
-            .show(ctx, |ui| {
-                let nav_row = |ui: &mut egui::Ui,
-                               active: bool,
-                               label: &str,
-                               count: Option<usize>,
-                               icon: Option<UiIcon>|
-                 -> bool {
-                    let h = 40.0;
-                    let (r, resp) =
-                        ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click());
-                    let nav_tint = match label {
-                        "Home" | "Favorites" => Color32::from_rgb(0x5B, 0x50, 0xD6),
-                        "Recent Tools" => Color32::from_rgb(0xD6, 0x8B, 0x2F),
-                        "Organize & Split" => Color32::from_rgb(0x16, 0xAF, 0x69),
-                        "Convert & Create" => Color32::from_rgb(0x00, 0x9D, 0xCD),
-                        "Optimize & Advanced" => Color32::from_rgb(0xF0, 0x70, 0x32),
-                        "Security & Sign" => Color32::from_rgb(0xD4, 0x20, 0xB0),
-                        "Batch" => Color32::from_rgb(0x8B, 0x63, 0xD7),
-                        _ => t.accent,
-                    };
-                    let hover = ui.ctx().animate_bool_with_time(
-                        resp.id.with("nav_hover"),
-                        resp.hovered(),
-                        0.18,
-                    );
-                    let bg = if active {
-                        nav_tint.linear_multiply(0.20)
-                    } else if resp.hovered() {
-                        ui_kit::lerp_color(t.bg_sidebar, t.surface_elevated, hover)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let stroke = if active {
-                        Stroke::new(1.0_f32, nav_tint.linear_multiply(0.44))
-                    } else {
-                        Stroke::NONE
-                    };
-                    ui.painter().rect(
-                        r,
-                        CornerRadius::same(theme::RADIUS_CONTROL + 2),
-                        bg,
-                        stroke,
-                        StrokeKind::Middle,
-                    );
-                    let fg = if active {
-                        nav_tint
-                    } else if resp.hovered() {
-                        t.text_primary
-                    } else {
-                        t.text_secondary
-                    };
-                    if let Some(icon) = icon {
-                        let icon_cx = if compact_sidebar {
-                            r.center().x
+            let sidebar_w = if compact_sidebar {
+                theme::SIDEBAR_RAIL_W
+            } else {
+                theme::SIDEBAR_W
+            };
+            egui::SidePanel::left("studio_sidebar")
+                .show_separator_line(false)
+                .exact_width(sidebar_w)
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(t.bg_sidebar)
+                        .inner_margin(Margin::symmetric(if compact_sidebar { 10 } else { 12 }, 16)),
+                )
+                .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let nav_row = |ui: &mut egui::Ui,
+                                   active: bool,
+                                   label: &str,
+                                   count: Option<usize>,
+                                   icon: LibraryIcon,
+                                   tint: Option<Color32>| {
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 40.0),
+                            Sense::click(),
+                        );
+                        let p = ui.painter();
+                        let color = tint.unwrap_or(t.accent);
+                        let selected = ui_kit::lerp_color(
+                            t.bg_sidebar,
+                            color,
+                            if t.dark { 0.19 } else { 0.10 },
+                        );
+                        if active || resp.hovered() {
+                            p.rect_filled(r, 10, if active { selected } else { t.surface_subtle });
+                        }
+                        if resp.has_focus() {
+                            p.rect_stroke(r, 10, t.focus_ring(), StrokeKind::Inside);
+                        }
+                        let center = if compact_sidebar {
+                            r.center()
                         } else {
-                            r.left() + 18.0
+                            r.left_center() + Vec2::new(21.0, 0.0)
                         };
-                        ui.painter().rect_filled(
-                            Rect::from_center_size(
-                                Pos2::new(icon_cx, r.center().y),
-                                Vec2::splat(30.0),
-                            ),
-                            CornerRadius::same(9),
-                            nav_tint.linear_multiply(0.16 + hover * 0.10),
-                        );
-                        icons::paint_ui_icon(
-                            ui.painter(),
-                            Rect::from_center_size(
-                                Pos2::new(icon_cx, r.center().y),
-                                Vec2::splat(theme::ICON_NAV),
-                            ),
-                            icon,
-                            nav_tint,
-                        );
-                    } else if compact_sidebar {
-                        // No icon (e.g. Home): fall back to a centered label in the compact rail.
-                        ui.painter().text(
-                            r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            label,
-                            theme::font_caption(),
-                            fg,
-                        );
-                    }
-                    if active {
-                        let rail = Rect::from_min_size(
-                            Pos2::new(r.left() + 1.0, r.top() + 9.0),
-                            Vec2::new(3.0, r.height() - 18.0),
-                        );
-                        ui.painter()
-                            .rect_filled(rail, CornerRadius::same(2), nav_tint);
-                    }
-                    if !compact_sidebar {
-                        let label_x = if icon.is_some() {
-                            r.left() + 36.0
-                        } else {
-                            r.left() + 12.0
-                        };
-                        ui.painter().text(
-                            Pos2::new(label_x, r.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            theme::font_body(),
-                            if active { t.accent } else { t.text_primary },
-                        );
-                        if let Some(c) = count {
-                            let badge_r = Rect::from_center_size(
-                                Pos2::new(r.right() - 16.0, r.center().y),
-                                Vec2::new(22.0, 18.0),
-                            );
-                            ui.painter().rect_filled(
-                                badge_r,
-                                CornerRadius::same(9),
-                                if active {
-                                    t.surface_elevated
-                                } else {
-                                    t.surface_subtle
-                                },
-                            );
-                            ui.painter().text(
-                                badge_r.center(),
-                                egui::Align2::CENTER_CENTER,
-                                format!("{}", c),
-                                theme::font_micro(),
-                                if active { t.accent } else { t.text_secondary },
+                        if tint.is_some() && !active && !compact_sidebar {
+                            p.rect_filled(
+                                Rect::from_center_size(center, Vec2::splat(29.0)),
+                                8,
+                                selected,
                             );
                         }
-                    }
-                    let resp = if compact_sidebar {
-                        resp.on_hover_text(label)
-                    } else {
-                        resp
+                        icons::paint_library(
+                            p,
+                            center,
+                            icon,
+                            18.0,
+                            if active || tint.is_some() {
+                                color
+                            } else {
+                                t.text_secondary
+                            },
+                        );
+                        if !compact_sidebar {
+                            p.text(
+                                r.left_center() + Vec2::new(43.0, 0.0),
+                                egui::Align2::LEFT_CENTER,
+                                label,
+                                theme::font_body(),
+                                if active { color } else { t.text_primary },
+                            );
+                            if let Some(n) = count {
+                                let badge = Rect::from_center_size(
+                                    r.right_center() - Vec2::new(18.0, 0.0),
+                                    Vec2::new(23.0, 19.0),
+                                );
+                                p.rect_filled(
+                                    badge,
+                                    7,
+                                    if active { t.surface } else { t.surface_subtle },
+                                );
+                                p.text(
+                                    badge.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    n.to_string(),
+                                    theme::font_micro(),
+                                    if active { color } else { t.text_secondary },
+                                );
+                            }
+                        }
+                        let resp = if compact_sidebar {
+                            resp.on_hover_text(label)
+                        } else {
+                            resp
+                        };
+                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
                     };
-                    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                };
 
-                let home_active =
-                    self.active_tool == Tool::Home && self.home_filter == HomeFilter::All;
-                if nav_row(ui, home_active, "Home", None, Some(UiIcon::Home)) {
-                    self.home_filter = HomeFilter::All;
-                    self.search_query.clear();
-                    self.navigate_to(Tool::Home);
-                }
-                ui.add_space(SP_4);
-                let fav_active =
-                    self.active_tool == Tool::Home && self.home_filter == HomeFilter::Favorites;
-                if nav_row(
-                    ui,
-                    fav_active,
-                    "Favorites",
-                    Some(self.favorites.len()),
-                    Some(UiIcon::Star),
-                ) {
-                    self.home_filter = HomeFilter::Favorites;
-                    self.navigate_to(Tool::Home);
-                }
-                ui.add_space(SP_4);
-                let rec_active =
-                    self.active_tool == Tool::Home && self.home_filter == HomeFilter::Recent;
-                if nav_row(
-                    ui,
-                    rec_active,
-                    "Recent Tools",
-                    Some(self.recent_tools.len()),
-                    Some(UiIcon::Clock),
-                ) {
-                    self.home_filter = HomeFilter::Recent;
-                    self.navigate_to(Tool::Home);
-                }
-
-                ui.add_space(SP_20);
-                if !compact_sidebar {
-                    ui.label(
-                        RichText::new("Tools")
-                            .font(theme::font_caption())
-                            .strong()
-                            .color(t.text_muted),
-                    );
-                    ui.add_space(SP_8);
-                }
-                for (cat, icon) in [
-                    (Category::Organize, UiIcon::Layers),
-                    (Category::Convert, UiIcon::File),
-                    (Category::Optimize, UiIcon::Sliders),
-                    (Category::Security, UiIcon::Shield),
-                ] {
-                    let count = ALL_TOOLS.iter().filter(|m| m.cat == cat).count();
-                    let active = self.active_tool == Tool::Home
-                        && self.home_filter == HomeFilter::Category(cat);
-                    if nav_row(ui, active, cat.title(), Some(count), Some(icon)) {
-                        self.home_filter = HomeFilter::Category(cat);
+                    let home_active =
+                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::All;
+                    if nav_row(ui, home_active, "Home", None, LibraryIcon::Home, None) {
+                        self.home_filter = HomeFilter::All;
+                        self.search_query.clear();
                         self.navigate_to(Tool::Home);
                     }
-                    ui.add_space(SP_4);
-                }
 
-                ui.add_space(SP_12);
-                let (sep, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().rect_filled(sep, 0.0, t.border);
-                ui.add_space(SP_12);
+                    let fav_active =
+                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Favorites;
+                    if nav_row(
+                        ui,
+                        fav_active,
+                        "Favorites",
+                        Some(self.favorites.len()),
+                        LibraryIcon::Star,
+                        None,
+                    ) {
+                        self.home_filter = HomeFilter::Favorites;
+                        self.search_query.clear();
+                        self.navigate_to(Tool::Home);
+                    }
 
-                let batch_count = if self.batch_files.is_empty() {
-                    None
-                } else {
-                    Some(self.batch_files.len())
-                };
-                if nav_row(
-                    ui,
-                    self.active_tool == Tool::Batch,
-                    "Batch",
-                    batch_count,
-                    Some(UiIcon::Layers),
-                ) {
-                    self.navigate_to(Tool::Batch);
-                }
-                ui.add_space(SP_4);
-                if nav_row(
-                    ui,
-                    self.active_tool == Tool::Settings,
-                    "Settings",
-                    None,
-                    Some(UiIcon::Settings),
-                ) {
-                    self.navigate_to(Tool::Settings);
-                }
+                    let rec_active =
+                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Recent;
+                    if nav_row(
+                        ui,
+                        rec_active,
+                        "Recent tools",
+                        Some(self.recent_tools.len()),
+                        LibraryIcon::Recent,
+                        None,
+                    ) {
+                        self.home_filter = HomeFilter::Recent;
+                        self.search_query.clear();
+                        self.navigate_to(Tool::Home);
+                    }
 
-                // Pinned compact Local Processing / Privacy card aligned with sidebar padding
-                if !compact_sidebar {
-                    ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                        Frame::new()
-                            .fill(t.surface)
-                            .stroke(t.hairline())
-                            .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
-                            .shadow(t.shadow_soft())
-                            .inner_margin(Margin::same(SP_12 as i8))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.horizontal(|ui| {
-                                        let (ir, _) = ui.allocate_exact_size(
-                                            Vec2::splat(theme::ICON_SM),
-                                            Sense::hover(),
-                                        );
-                                        icons::paint_ui_icon(
-                                            ui.painter(),
-                                            ir,
-                                            UiIcon::Monitor,
-                                            t.accent,
-                                        );
-                                        ui.label(theme::type_body_strong("Local Processing", t));
-                                    });
-                                    ui.label(theme::type_caption("Runs fully on your device.", t));
-                                    ui.add_space(SP_8);
-                                    ui.horizontal(|ui| {
-                                        let (ir, _) = ui.allocate_exact_size(
-                                            Vec2::splat(theme::ICON_SM),
-                                            Sense::hover(),
-                                        );
-                                        icons::paint_ui_icon(
-                                            ui.painter(),
-                                            ir,
-                                            UiIcon::Shield,
-                                            t.accent,
-                                        );
-                                        ui.label(theme::type_body_strong("100% Private", t));
-                                    });
-                                    ui.label(theme::type_caption("Zero files ever uploaded.", t));
-                                });
+                    ui.add_space(SP_20);
+                    if !compact_sidebar {
+                        ui.label(
+                            RichText::new("  TOOL LIBRARY")
+                                .font(theme::font_micro())
+                                .strong()
+                                .color(t.text_muted),
+                        );
+                        ui.add_space(SP_8);
+                    }
+                    for cat in [
+                        Category::Organize,
+                        Category::Convert,
+                        Category::Optimize,
+                        Category::Security,
+                    ] {
+                        let (icon, color) = cat.style(t.dark);
+                        let count = ALL_TOOLS.iter().filter(|m| m.cat == cat).count();
+                        let active = (self.active_tool == Tool::Home
+                            && self.home_filter == HomeFilter::Category(cat))
+                            || ALL_TOOLS
+                                .iter()
+                                .any(|m| m.cat == cat && m.tool == self.active_tool);
+                        if nav_row(
+                            ui,
+                            active,
+                            cat.title(),
+                            Some(count),
+                            icon,
+                            Some(color),
+                        ) {
+                            self.home_filter = HomeFilter::Category(cat);
+                            self.search_query.clear();
+                            self.navigate_to(Tool::Home);
+                        }
+                    }
+
+                    ui.add_space(SP_12);
+                    let (sep, _) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(sep, 0.0, t.border);
+                    ui.add_space(SP_12);
+
+                    let batch_count = if self.batch_files.is_empty() {
+                        None
+                    } else {
+                        Some(self.batch_files.len())
+                    };
+                    if nav_row(
+                        ui,
+                        self.active_tool == Tool::Batch,
+                        "Batch",
+                        batch_count,
+                        LibraryIcon::Batch,
+                        None,
+                    ) {
+                        self.navigate_to(Tool::Batch);
+                    }
+
+                    if nav_row(
+                        ui,
+                        self.active_tool == Tool::Settings,
+                        "Settings",
+                        None,
+                        LibraryIcon::Settings,
+                        None,
+                    ) {
+                        self.navigate_to(Tool::Settings);
+                    }
+
+                    if !compact_sidebar && ui.available_height() > 40.0 {
+                        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(SP_4);
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
+                                icons::paint_ui_icon(ui.painter(), r, UiIcon::Shield, t.success);
+                                ui.label(theme::type_caption("Files stay on this device", t));
                             });
-                    });
-                }
-            });
+                        });
+                    }
+                });
         }
 
         // 4. Main workspace canvas with responsive page padding
@@ -3752,19 +3677,6 @@ impl eframe::App for RustPdfApp {
                 SP_28 as i8,
             )))
             .show(ctx, |ui| {
-                // A quiet dotted paper canvas, clipped to the workspace.
-                let canvas = ui.max_rect();
-                let painter = ui.painter().with_clip_rect(canvas);
-                let dot = t.text_secondary.linear_multiply(0.12);
-                let mut y = canvas.top();
-                while y < canvas.bottom() {
-                    let mut x = canvas.left();
-                    while x < canvas.right() {
-                        painter.circle_filled(Pos2::new(x, y), 0.7, dot);
-                        x += 24.0;
-                    }
-                    y += 24.0;
-                }
                 if self.active_tool == Tool::View {
                     let max_w = ui.available_width();
                     ui.vertical(|ui| {
@@ -3772,8 +3684,9 @@ impl eframe::App for RustPdfApp {
                         self.ui_view(ui);
                     });
                 } else {
+                let viewport_height = ui.available_height();
                 egui::ScrollArea::vertical()
-                    .id_salt("main_canvas_scroll")
+                    .id_salt(("main_canvas_scroll", self.active_tool, self.home_filter))
                     .max_height(ui.available_height())
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -3786,56 +3699,12 @@ impl eframe::App for RustPdfApp {
                         let pad_x = ((outer_w - max_w) * 0.5).max(0.0);
                         ui.horizontal(|ui| {
                             if pad_x > 1.0 {
-                                ui.add_space(pad_x);
+                                ui.add_space((pad_x - ui.spacing().item_spacing.x).max(0.0));
                             }
                             ui.vertical(|ui| {
                                 ui.set_width(max_w);
-                                match self.active_tool {
-                                    Tool::Home => self.ui_home(ui),
-                                    Tool::View => self.ui_view(ui),
-                                    Tool::Organize => self.ui_organize(ui),
-                                    Tool::Merge => {
-                                        let viewport_h =
-                                            ctx.screen_rect().height() - theme::TOPBAR_H - 54.0;
-                                        ui.set_min_height(viewport_h.max(320.0));
-                                        self.ui_merge(ui);
-                                    }
-                                    Tool::Split => {
-                                        let viewport_h =
-                                            ctx.screen_rect().height() - theme::TOPBAR_H - 54.0;
-                                        ui.set_min_height(viewport_h.max(320.0));
-                                        self.ui_split(ui);
-                                    }
-                                    Tool::Compress => self.ui_compress(ui),
-                                    Tool::Protect => self.ui_protect(ui),
-                                    Tool::Unlock => self.ui_unlock(ui),
-                                    Tool::Rotate => self.ui_rotate(ui),
-                                    Tool::RemovePages => self.ui_remove_pages(ui),
-                                    Tool::ExtractPages => self.ui_extract_pages(ui),
-                                    Tool::SortPages => self.ui_sort_pages(ui),
-                                    Tool::ImagesToPdf => self.ui_images_to_pdf(ui),
-                                    Tool::ExtractImages => self.ui_extract_images(ui),
-                                    Tool::Watermark => self.ui_watermark(ui),
-                                    Tool::PageNumbers => self.ui_page_numbers(ui),
-                                    Tool::Overlay => self.ui_overlay(ui),
-                                    Tool::Sign => self.ui_sign(ui),
-                                    Tool::Crop => self.ui_crop(ui),
-                                    Tool::PagesPerSheet => self.ui_pages_per_sheet(ui),
-                                    Tool::PageSize => self.ui_page_size(ui),
-                                    Tool::Flatten => self.ui_flatten(ui),
-                                    Tool::RemoveMetadata => self.ui_remove_metadata(ui),
-                                    Tool::EditMetadata => self.ui_edit_metadata(ui),
-                                    Tool::Bookmarks => self.ui_bookmarks(ui),
-                                    Tool::Repair => self.ui_repair(ui),
-                                    Tool::Compare => self.ui_compare(ui),
-                                    Tool::WebOptimize => self.ui_web_optimize(ui),
-                                    Tool::PdfToImages => self.ui_pdf_to_images(ui),
-                                    Tool::PdfToText => self.ui_pdf_to_text(ui),
-                                    Tool::Redact => self.ui_redact(ui),
-                                    Tool::Batch => self.ui_batch_workspace(ui),
-                                    Tool::Settings => self.ui_settings(ui),
-                                }
-                                ui.add_space(SP_24);
+                                ui.set_max_height(viewport_height);
+                                self.tool_content(ui);
                             });
                         });
                     });
@@ -4112,6 +3981,44 @@ impl eframe::App for RustPdfApp {
 }
 
 impl RustPdfApp {
+    fn tool_content(&mut self, ui: &mut egui::Ui) {
+        match self.active_tool {
+            Tool::Home => self.ui_home(ui),
+            Tool::View => self.ui_view(ui),
+            Tool::Organize => self.ui_organize(ui),
+            Tool::Merge => self.ui_merge(ui),
+            Tool::Split => self.ui_split(ui),
+            Tool::Compress => self.ui_compress(ui),
+            Tool::Protect => self.ui_protect(ui),
+            Tool::Unlock => self.ui_unlock(ui),
+            Tool::Rotate => self.ui_rotate(ui),
+            Tool::RemovePages => self.ui_remove_pages(ui),
+            Tool::ExtractPages => self.ui_extract_pages(ui),
+            Tool::SortPages => self.ui_sort_pages(ui),
+            Tool::ImagesToPdf => self.ui_images_to_pdf(ui),
+            Tool::ExtractImages => self.ui_extract_images(ui),
+            Tool::Watermark => self.ui_watermark(ui),
+            Tool::PageNumbers => self.ui_page_numbers(ui),
+            Tool::Overlay => self.ui_overlay(ui),
+            Tool::Sign => self.ui_sign(ui),
+            Tool::Crop => self.ui_crop(ui),
+            Tool::PagesPerSheet => self.ui_pages_per_sheet(ui),
+            Tool::PageSize => self.ui_page_size(ui),
+            Tool::Flatten => self.ui_flatten(ui),
+            Tool::RemoveMetadata => self.ui_remove_metadata(ui),
+            Tool::EditMetadata => self.ui_edit_metadata(ui),
+            Tool::Bookmarks => self.ui_bookmarks(ui),
+            Tool::Repair => self.ui_repair(ui),
+            Tool::Compare => self.ui_compare(ui),
+            Tool::WebOptimize => self.ui_web_optimize(ui),
+            Tool::PdfToImages => self.ui_pdf_to_images(ui),
+            Tool::PdfToText => self.ui_pdf_to_text(ui),
+            Tool::Redact => self.ui_redact(ui),
+            Tool::Batch => self.ui_batch_workspace(ui),
+            Tool::Settings => self.ui_settings(ui),
+        }
+    }
+
     fn framed_panel(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
         let t = crate::theme::tokens(ui.ctx());
         Frame::new()
@@ -4134,17 +4041,19 @@ impl RustPdfApp {
         right_fn: impl FnOnce(&mut Self, &mut egui::Ui, f32),
     ) {
         let avail_w = ui.available_width();
-        if avail_w >= 820.0 {
+        if avail_w >= 740.0 {
             let gap = SP_16;
-            let left_w = (avail_w - gap) * 0.54;
-            let right_w = (avail_w - gap) * 0.46;
+            let right_w = ((avail_w - gap) * 0.43).clamp(370.0, 460.0);
+            let left_w = avail_w - right_w - gap;
             ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(left_w);
                     left_fn(self, ui, left_w);
                 });
-                ui.add_space(gap);
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(right_w);
                     right_fn(self, ui, right_w);
                     ui.add_space(12.0);
@@ -4178,7 +4087,20 @@ impl RustPdfApp {
     fn option_tile(ui: &mut egui::Ui, selected: bool, title: &str, subtitle: &str) -> bool {
         let t = crate::theme::tokens(ui.ctx());
         let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 44.0), Sense::click());
+        let title = ui.painter().layout(
+            title.to_owned(),
+            theme::font_body(),
+            t.text_primary,
+            (w - 48.0).max(1.0),
+        );
+        let detail = ui.painter().layout(
+            subtitle.to_owned(),
+            theme::font_caption(),
+            t.text_secondary,
+            (w - 48.0).max(1.0),
+        );
+        let h = 20.0 + title.size().y + detail.size().y;
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
         let hovered = resp.hovered();
         let hover_t = ui.ctx().animate_bool_with_time(
             resp.id.with("opt_hov"),
@@ -4210,28 +4132,17 @@ impl RustPdfApp {
         if selected {
             ui.painter().circle_filled(dot_c, 3.5, t.accent);
         }
-        let text_x = rect.left() + 32.0;
-        ui.painter().text(
-            Pos2::new(text_x, rect.top() + 8.0),
-            egui::Align2::LEFT_TOP,
-            title,
-            egui::FontId::proportional(13.0),
-            t.text_primary,
-        );
-        ui.painter().text(
-            Pos2::new(text_x, rect.top() + 25.0),
-            egui::Align2::LEFT_TOP,
-            subtitle,
-            egui::FontId::proportional(11.5),
-            t.text_secondary,
-        );
+        let start = rect.min + Vec2::new(34.0, 8.0);
+        let detail_pos = start + Vec2::new(0.0, title.size().y + 4.0);
+        ui.painter().galley(start, title, t.text_primary);
+        ui.painter().galley(detail_pos, detail, t.text_secondary);
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         resp.clicked()
     }
 
-    /// Clean dashed hairline dropzone delegating to ui_kit::drop_zone.
+    /// Shared file picker for secondary inputs.
     fn clickable_drop_box(
         ui: &mut egui::Ui,
         width: f32,
@@ -4283,7 +4194,7 @@ impl RustPdfApp {
             width,
             box_h,
             "Drop your PDF here",
-            "or click anywhere inside this box to browse files",
+            "Your file stays on this device",
         ) {
             self.pick_single_pdf_async();
         }
@@ -4534,7 +4445,7 @@ impl RustPdfApp {
             let base_w = (width - SP_32 - SP_24).clamp(180.0, 620.0);
             let max_w = (base_w * self.preview_zoom).clamp(160.0, 960.0);
             let max_h = (460.0 * self.preview_zoom).clamp(240.0, 920.0);
-            let scroll_h = (ui.ctx().screen_rect().height() - theme::TOPBAR_H - 190.0).max(320.0);
+            let scroll_h = (ui.available_height() - SP_24).clamp(240.0, 760.0);
             let avail_page_sizes = self
                 .single_info
                 .as_ref()
@@ -5084,52 +4995,37 @@ impl RustPdfApp {
         panel_w: f32,
     ) {
         let t = theme::tokens(ui.ctx());
-        let is_active = self.home_filter == HomeFilter::Category(cat);
-        ui_kit::category_card(ui, cat.title(), panel_w, is_active, |ui, inner_w| {
-            // Aligned category header area (consistent min_height keeps tool rows level across columns)
-            ui.allocate_ui_with_layout(
-                Vec2::new(inner_w, 56.0),
-                Layout::top_down(Align::LEFT),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        let (br, _) = ui
-                            .allocate_exact_size(Vec2::splat(theme::CAT_ICON_BOX), Sense::hover());
-                        ui.painter().rect_filled(
-                            br,
-                            CornerRadius::same(theme::RADIUS_CONTROL),
-                            t.accent_soft,
-                        );
-                        icons::paint_icon_mono(
-                            ui.painter(),
-                            Rect::from_center_size(br.center(), Vec2::splat(theme::ICON_CAT)),
-                            cat.icon(),
-                            t.accent,
-                        );
-                        ui.add_space(SP_8);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.horizontal(|ui| {
-                                let title_max = (inner_w - 60.0).max(60.0);
-                                let shown_cat = ui_kit::ellipsize_px(
-                                    ui,
-                                    cat.title(),
-                                    &theme::font_card_title(),
-                                    title_max,
-                                );
-                                ui.label(theme::type_card_title(shown_cat, t));
-                                ui.label(theme::type_muted(format!("{}", items.len()), t));
-                            });
-                            ui.label(theme::type_caption(cat.desc(), t));
-                        });
-                    });
-                },
+        let (icon, color) = cat.style(t.dark);
+        ui_kit::card(ui, 10, |ui| {
+            let inner_w = panel_w - 22.0;
+            ui.set_width(inner_w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let (header, _) = ui.allocate_exact_size(Vec2::new(inner_w, 50.0), Sense::hover());
+            let p = ui.painter();
+            let center = header.left_center() + Vec2::new(22.0, 0.0);
+            let soft = ui_kit::lerp_color(t.surface, color, if t.dark { 0.18 } else { 0.10 });
+            p.rect_filled(Rect::from_center_size(center, Vec2::splat(36.0)), 10, soft);
+            icons::paint_library(p, center, icon, 21.0, color);
+            p.text(
+                header.left_center() + Vec2::new(51.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                cat.title(),
+                theme::font_card_title(),
+                t.text_primary,
             );
-            ui.add_space(SP_8);
-            let (sep, _) = ui.allocate_exact_size(Vec2::new(inner_w, 1.0), Sense::hover());
-            ui.painter().rect_filled(sep, 0.0, t.border_soft);
-            ui.add_space(SP_8);
+            p.text(
+                header.right_center() - Vec2::new(16.0, 0.0),
+                egui::Align2::CENTER_CENTER,
+                items.len().to_string(),
+                theme::font_caption(),
+                color,
+            );
+            ui.add_space(SP_4);
+            let (line, _) = ui.allocate_exact_size(Vec2::new(inner_w, 1.0), Sense::hover());
+            ui.painter().rect_filled(line, 0.0, t.border_soft);
+            ui.add_space(SP_4);
 
-            for (idx, meta) in items.iter().enumerate() {
+            for meta in items {
                 let is_fav = self.favorites.contains(&meta.tool);
                 let (row_clicked, star_clicked) = ui_kit::tool_row(
                     ui,
@@ -5139,6 +5035,7 @@ impl RustPdfApp {
                     meta.title,
                     meta.desc,
                     is_fav,
+                    color,
                 );
                 if star_clicked {
                     if is_fav {
@@ -5150,9 +5047,6 @@ impl RustPdfApp {
                     self.config.save();
                 } else if row_clicked {
                     self.navigate_to(meta.tool);
-                }
-                if idx + 1 < items.len() {
-                    ui.add_space(SP_4);
                 }
             }
         });
@@ -5167,28 +5061,13 @@ impl RustPdfApp {
             ui.add_space(SP_20);
         }
 
-        // 1. Compact Welcome Banner (soft neutral blue-gray info surface, far-right dismiss)
-        if !self.config.first_run_dismissed
-            && self.search_query.is_empty()
-            && self.home_filter == HomeFilter::All
-        {
-            let mut dismiss = false;
-            ui_kit::status_banner(
-                ui,
-                ToastKind::Info,
-                "Welcome to RustPDF",
-                "Drop any PDF to start organizing, compressing, or converting. Everything runs locally on your device.",
-                |ui| {
-                    if ui_kit::ghost_button(ui, "Got it", false, true).clicked() {
-                        dismiss = true;
-                    }
-                },
-            );
-            if dismiss {
-                self.config.first_run_dismissed = true;
-                self.config.save();
+        let q = self.search_query.trim().to_ascii_lowercase();
+        let dashboard = q.is_empty() && self.home_filter == HomeFilter::All;
+        if dashboard {
+            if ui_kit::drop_zone_hero(ui, avail_w) {
+                self.pick_single_pdf_async();
             }
-            ui.add_space(SP_20);
+            ui.add_space(SP_12);
         }
 
         // Active PDF preview entry point
@@ -5217,7 +5096,7 @@ impl RustPdfApp {
                         CornerRadius::same(theme::RADIUS_CONTROL),
                         t.accent_soft,
                     );
-                    icons::paint_ui_icon(ui.painter(), ir.shrink(7.0), UiIcon::Eye, t.accent);
+                    icons::paint_ui_icon(ui.painter(), ir.shrink(1.0), UiIcon::File, t.accent);
                     ui.add_space(SP_4);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -5246,117 +5125,29 @@ impl RustPdfApp {
             ui.add_space(SP_24);
         }
 
-        let q = self.search_query.trim().to_ascii_lowercase();
-
-        // 2. Hero Drop Zone + Quick Actions (equal 220px height, 2×2 equal-height neutral tiles)
-        if q.is_empty() && self.home_filter == HomeFilter::All {
+        if dashboard {
+            ui.label(theme::type_section_title("Quick actions", t));
+            ui.add_space(SP_4);
+            let actions = [
+                (IconKind::Organize, "Organize pages", "Reorder, rotate or delete", Tool::Organize),
+                (IconKind::Merge, "Merge PDFs", "Combine files into one", Tool::Merge),
+                (IconKind::Compress, "Compress PDF", "Reduce file size", Tool::Compress),
+                (IconKind::PdfToImages, "PDF to images", "Export pages as images", Tool::PdfToImages),
+            ];
+            let cols = if avail_w >= 860.0 { 4 } else { 2 };
             let gap = SP_16;
-            let stacked = avail_w < 780.0;
-            let left_w = if stacked {
-                avail_w
-            } else {
-                ((avail_w - gap) * 0.50).floor()
-            };
-            let right_w = if stacked {
-                avail_w
-            } else {
-                (avail_w - gap - left_w).max(260.0)
-            };
-            let hero_h = 220.0;
-
-            let render_drop_hero = |this: &mut Self, ui: &mut egui::Ui, w: f32| {
-                if ui_kit::drop_zone_hero(
-                    ui,
-                    w,
-                    hero_h,
-                    "Drop PDFs to start",
-                    "Drag and drop one or more PDF files here, or click to browse",
-                    "Add files",
-                ) {
-                    this.pick_single_pdf_async();
-                }
-            };
-            let render_quick_actions = |this: &mut Self, ui: &mut egui::Ui, w: f32| {
-                ui_kit::card(ui, SP_16 as i8, |ui| {
-                    let iw = (w - SP_32 - 2.0).max(200.0);
-                    ui.set_width(iw);
-                    ui.set_min_height(hero_h - SP_32 - 2.0);
-                    ui.label(theme::type_card_title("Quick Actions", t));
-                    ui.label(theme::type_caption(
-                        "Common PDF tasks to get started quickly.",
-                        t,
-                    ));
-                    ui.add_space(SP_12);
-                    let qa_gap = SP_12;
-                    let tile_w = ((iw - qa_gap) * 0.5).floor().max(110.0);
-                    let tile_h = 62.0;
-                    let items: [(IconKind, &str, &str, Tool, bool); 4] = [
-                        (
-                            IconKind::Organize,
-                            "Organize PDFs",
-                            "Reorder, rotate & delete",
-                            Tool::Organize,
-                            true,
-                        ),
-                        (
-                            IconKind::Merge,
-                            "Merge PDFs",
-                            "Combine multiple PDFs",
-                            Tool::Merge,
-                            false,
-                        ),
-                        (
-                            IconKind::Compress,
-                            "Compress PDF",
-                            "Shrink file size offline",
-                            Tool::Compress,
-                            false,
-                        ),
-                        (
-                            IconKind::PdfToImages,
-                            "Convert PDF",
-                            "PDF to images or text",
-                            Tool::PdfToImages,
-                            false,
-                        ),
-                    ];
-                    for row in 0..2 {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = qa_gap;
-                            for col in 0..2 {
-                                let (icon, title, sub, tool, highlighted) = items[row * 2 + col];
-                                if ui_kit::quick_action_tile(
-                                    ui,
-                                    tile_w,
-                                    tile_h,
-                                    icon,
-                                    title,
-                                    sub,
-                                    highlighted,
-                                ) {
-                                    this.navigate_to(tool);
-                                }
-                            }
-                        });
-                        if row == 0 {
-                            ui.add_space(qa_gap);
+            let width = ((avail_w + gap) / cols as f32).floor() - gap;
+            for row in actions.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for &(icon, title, detail, tool) in row {
+                        if ui_kit::quick_action_tile(ui, width, icon, title, detail) {
+                            self.navigate_to(tool);
                         }
                     }
                 });
-            };
-
-            if stacked {
-                render_drop_hero(self, ui, left_w);
-                ui.add_space(gap);
-                render_quick_actions(self, ui, right_w);
-            } else {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    render_drop_hero(self, ui, left_w);
-                    render_quick_actions(self, ui, right_w);
-                });
             }
-            ui.add_space(SP_24);
+            ui.add_space(SP_16);
 
             // 4. Recent Files (one elevated card, aligned baseline header, grid rows)
             if !self.config.recent_files.is_empty() {
@@ -5368,7 +5159,7 @@ impl RustPdfApp {
                 ui_kit::elevated_card(ui, SP_16 as i8, |ui| {
                     ui.set_width((avail_w - SP_32 - 2.0).max(200.0));
                     ui.horizontal(|ui| {
-                        ui.label(theme::type_card_title("Recent Files", t));
+                        ui.label(theme::type_card_title("Recent files", t));
                         ui.label(theme::type_muted(format!("{}", recents.len()), t));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui_kit::ghost_button(ui, "Clear history", false, true).clicked() {
@@ -5441,19 +5232,14 @@ impl RustPdfApp {
 
         // 4. All Tools Section (4-col wide, 2-col medium, 1-col narrow — zero right-edge clip!)
         let header_title = match self.home_filter {
-            HomeFilter::All if q.is_empty() => "All Tools".to_string(),
+            HomeFilter::All if q.is_empty() => "All tools".to_string(),
             HomeFilter::All => format!("Search results for \"{}\"", self.search_query.trim()),
             HomeFilter::Favorites => "Favorites".to_string(),
             HomeFilter::Recent => "Recent Tools".to_string(),
             HomeFilter::Category(c) => c.title().to_string(),
         };
         ui.label(theme::type_section_title(header_title, t));
-        ui.add_space(2.0);
-        ui.label(theme::type_caption(
-            "Offline PDF tools organized by purpose.",
-            t,
-        ));
-        ui.add_space(SP_16);
+        ui.add_space(SP_4);
 
         let home_filter = self.home_filter;
         let favorites_snapshot = self.favorites.clone();
@@ -5473,7 +5259,7 @@ impl RustPdfApp {
 
         let show_four_cols = matches!(home_filter, HomeFilter::All) && q.is_empty();
         let col_gap = SP_16;
-        if show_four_cols && avail_w >= 860.0 {
+        if show_four_cols && avail_w >= 1040.0 {
             let cw = ((avail_w - col_gap * 3.0) / 4.0).floor().max(180.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = col_gap;
@@ -5621,36 +5407,11 @@ impl RustPdfApp {
                         ui.available_width(),
                         h,
                         "Drop PDFs here",
-                        "or click Browse files to add PDFs — processed locally",
+                        "Choose two or more PDFs to combine",
                     ) {
                         self.pick_merge_pdfs_async();
                     }
-                    ui.add_space(SP_12);
-                    ui.horizontal(|ui| {
-                        if ui_kit::primary_button_with_icon(
-                            ui,
-                            Some(UiIcon::Folder),
-                            "Browse files",
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.pick_merge_pdfs_async();
-                        }
-                        if ui_kit::secondary_button_with_icon(
-                            ui,
-                            Some(UiIcon::Plus),
-                            "Add files",
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.pick_merge_pdfs_async();
-                        }
-                    });
-                } else {
+                    } else {
                     ui_kit::toolbar(ui, |ui| {
                         if ui_kit::ghost_button_with_icon(
                             ui,
@@ -5749,7 +5510,7 @@ impl RustPdfApp {
                                     swap = Some((i, i + 1));
                                 }
 
-                                let row_rect = ui.min_rect();
+                                let row_rect = row_out.rect;
                                 let item_rect = row_rect;
                                 // Restrict reordering to the file row; the range editor must retain text focus.
                                 let drag_resp = ui.interact(
@@ -6156,8 +5917,8 @@ impl RustPdfApp {
                 ui,
                 ui.available_width(),
                 dz_h,
-                "Drop a PDF here to organize its pages",
-                "or click to choose a file — runs 100% offline",
+                "Drop a PDF here",
+                "Reorder, rotate or remove pages",
             ) {
                 self.pick_single_pdf_async();
             }
@@ -6221,14 +5982,16 @@ impl RustPdfApp {
             .clamp(220.0, 310.0)
             .min((avail_w - column_gap - 240.0).max(0.0));
         let left_w = (avail_w - right_w - column_gap).max(0.0);
-        let body_h = (ui.available_height() - 8.0).max(280.0);
+        let body_h = ui.available_height().max(340.0);
 
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = column_gap;
             // LEFT COLUMN: Toolbar + Responsive Thumbnail Grid
             ui.allocate_ui_with_layout(
                 Vec2::new(left_w, body_h),
                 Layout::top_down(Align::LEFT),
                 |ui| {
+                    ui.spacing_mut().item_spacing.x = SP_8;
                     let sel_count = self.organize_selected.len();
                     let can_undo = !self.organize_undo.is_empty();
                     let can_redo = !self.organize_redo.is_empty();
@@ -6238,36 +6001,82 @@ impl RustPdfApp {
                     let mut do_redo = false;
 
                     crate::ui_kit::toolbar(ui, |ui| {
-                        if crate::ui_kit::ghost_button_with_icon(
+                        let all = sel_count > 0 && sel_count == self.organize_pages.len();
+                        let compact = left_w < 690.0;
+                        ui.spacing_mut().item_spacing.x = SP_4;
+                        if ui_kit::ghost_button_with_icon(
                             ui,
                             Some(UiIcon::Check),
-                            if sel_count == self.organize_pages.len() { "All selected" } else { "Select all" },
-                            sel_count == self.organize_pages.len(),
+                            if all { "Deselect all" } else { "Select all" },
+                            all,
                             !self.organize_pages.is_empty(),
-                        ).clicked() {
-                            self.organize_selected = (0..self.organize_pages.len()).collect();
+                        )
+                        .clicked()
+                        {
+                            if all {
+                                self.organize_selected.clear();
+                            } else {
+                                self.organize_selected = (0..self.organize_pages.len()).collect();
+                            }
                         }
+                        let action = |ui: &mut egui::Ui, icon, label, hint, enabled, danger| {
+                            if compact {
+                                ui_kit::icon_button(
+                                    ui,
+                                    32.0,
+                                    false,
+                                    enabled,
+                                    danger,
+                                    hint,
+                                    |p, r, c| icons::paint_ui_icon(p, r, icon, c),
+                                )
+                                .clicked()
+                            } else if danger {
+                                ui_kit::danger_button(ui, label, enabled)
+                                    .on_hover_text(hint)
+                                    .clicked()
+                            } else {
+                                ui_kit::ghost_button_with_icon(
+                                    ui,
+                                    Some(icon),
+                                    label,
+                                    false,
+                                    enabled,
+                                )
+                                .on_hover_text(hint)
+                                .clicked()
+                            }
+                        };
                         if sel_count > 0 {
-                            if crate::ui_kit::ghost_button_with_icon(ui, Some(UiIcon::X), "Clear", false, true).clicked() {
+                            if !all
+                                && action(ui, UiIcon::X, "Clear", "Clear selection", true, false)
+                            {
                                 self.organize_selected.clear();
                             }
-                            if crate::ui_kit::ghost_button_with_icon(ui, Some(UiIcon::RotateLeft), "Rotate", false, true).clicked() {
+                            if action(
+                                ui,
+                                UiIcon::RotateLeft,
+                                "Rotate",
+                                "Rotate selected pages left",
+                                true,
+                                false,
+                            ) {
                                 bulk_rot = Some(270);
                             }
-                            if crate::ui_kit::danger_button(ui, "Delete", true).clicked() {
-                                bulk_del = true;
-                            }
+                            bulk_del = action(
+                                ui,
+                                UiIcon::Trash,
+                                "Delete",
+                                "Delete selected pages",
+                                true,
+                                true,
+                            );
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if crate::ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Redo), "Redo", false, can_redo).on_hover_text("Ctrl+Y").clicked() {
-                                do_redo = true;
-                            }
-                            if crate::ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Undo), "Undo", false, can_undo).on_hover_text("Ctrl+Z").clicked() {
-                                do_undo = true;
-                            }
-                            if sel_count > 0 {
-                                crate::ui_kit::badge_pill(ui, &format!("{} selected", sel_count), t.accent, t.accent_soft, t.accent_border);
-                            }
+                            do_redo =
+                                action(ui, UiIcon::Redo, "Redo", "Redo (Ctrl+Y)", can_redo, false);
+                            do_undo =
+                                action(ui, UiIcon::Undo, "Undo", "Undo (Ctrl+Z)", can_undo, false);
                         });
                     });
 
@@ -6302,7 +6111,9 @@ impl RustPdfApp {
                             }
                             self.organize_selected.clear();
                         } else {
-                            self.status = StatusMessage::Error("Cannot delete every page — keep at least one page.".into());
+                            self.status = StatusMessage::Error(
+                                "Cannot delete every page — keep at least one page.".into(),
+                            );
                         }
                     }
 
@@ -6311,8 +6122,12 @@ impl RustPdfApp {
                     // Responsive Thumbnail Grid inside shared card container
                     let tile_gap = crate::theme::SP_12;
                     let grid_inner_w = (left_w - crate::theme::SP_32 - 2.0).max(200.0);
-                    let cols = ((grid_inner_w + tile_gap) / (140.0 + tile_gap)).floor().max(1.0) as usize;
-                    let tile_w = ((grid_inner_w - tile_gap * (cols as f32 - 1.0) - SP_8) / cols as f32).clamp(112.0, 168.0);
+                    let cols = ((grid_inner_w + tile_gap) / (140.0 + tile_gap))
+                        .floor()
+                        .max(1.0) as usize;
+                    let tile_w = ((grid_inner_w - tile_gap * (cols as f32 - 1.0) - SP_8)
+                        / cols as f32)
+                        .clamp(112.0, 168.0);
                     let pointer_pos = ui.input(|i| i.pointer.interact_pos());
                     let pointer_released = ui.input(|i| i.pointer.any_released());
                     let mods = ui.input(|i| i.modifiers);
@@ -6325,7 +6140,7 @@ impl RustPdfApp {
                     let mut visible_to_request: Vec<usize> = Vec::new();
                     let org_total = self.organize_pages.len();
                     let org_snapshot = self.organize_pages.clone();
-                    let grid_inner_h = (body_h - 54.0 - crate::theme::SP_12 - crate::theme::SP_32 - 2.0).max(tile_w * 1.32 + SP_24 + SP_16);
+                    let grid_inner_h = (ui.available_height() - SP_32 - 2.0).max(180.0);
 
                     ui_kit::card(ui, crate::theme::SP_16 as i8, |ui| {
                         ui.set_width(grid_inner_w);
@@ -6335,16 +6150,21 @@ impl RustPdfApp {
                             .drag_to_scroll(false)
                             .max_height(grid_inner_h)
                             .auto_shrink([false, true])
-                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                            )
                             .show(ui, |ui| {
                                 let mut i = 0usize;
                                 while i < org_total {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = tile_gap;
                                         for _col in 0..cols {
-                                            if i >= org_total { break; }
+                                            if i >= org_total {
+                                                break;
+                                            }
                                             let pt = &org_snapshot[i];
-                                            let tex_idx = pt.original_page.saturating_sub(1) as usize;
+                                            let tex_idx =
+                                                pt.original_page.saturating_sub(1) as usize;
                                             let tex = self.lazy_page_tex(tex_idx, thumb_px);
                                             let selected = self.organize_selected.contains(&i);
                                             let is_dragging = self.organize_drag_idx == Some(i);
@@ -6370,7 +6190,10 @@ impl RustPdfApp {
                                                 if let Some(pp) = pointer_pos {
                                                     if out.resp.rect.contains(pp) && from != i {
                                                         ui.painter().line_segment(
-                                                            [out.resp.rect.left_top(), out.resp.rect.left_bottom()],
+                                                            [
+                                                                out.resp.rect.left_top(),
+                                                                out.resp.rect.left_bottom(),
+                                                            ],
                                                             Stroke::new(2.5_f32, t.accent),
                                                         );
                                                         if pointer_released {
@@ -6438,20 +6261,21 @@ impl RustPdfApp {
                         self.preview_page_idx = insert_at;
                     } else if let Some((i, d)) = rot_delta {
                         self.push_organize_undo();
-                        self.organize_pages[i].rotation_delta = (self.organize_pages[i].rotation_delta + d) % 360;
+                        self.organize_pages[i].rotation_delta =
+                            (self.organize_pages[i].rotation_delta + d) % 360;
                     } else if let Some(d) = del_idx {
                         if self.organize_pages.len() > 1 {
                             self.push_organize_undo();
                             self.organize_pages.remove(d);
                             self.organize_selected.remove(&d);
                         } else {
-                            self.status = StatusMessage::Error("Cannot delete the last remaining page.".into());
+                            self.status = StatusMessage::Error(
+                                "Cannot delete the last remaining page.".into(),
+                            );
                         }
                     }
                 },
             );
-
-            ui.add_space(column_gap);
 
             // RIGHT COLUMN: Fixed summary card aligned with workspace, sticky full-width primary action at bottom
             ui.allocate_ui_with_layout(
@@ -6466,43 +6290,123 @@ impl RustPdfApp {
                             Layout::top_down(Align::LEFT),
                             |ui| {
                                 ui.horizontal(|ui| {
-                                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                                    ui.painter().rect_filled(mark, CornerRadius::same(10), t.accent_soft);
-                                    icons::paint_ui_icon(ui.painter(), mark.shrink(8.0), UiIcon::Layers, t.accent);
-                                    ui.vertical(|ui| {
-                                        ui.label(crate::theme::type_section_title("Your pages", t));
-                                        ui.label(crate::theme::type_muted("Output overview", t));
-                                    });
+                                    let (mark, _) =
+                                        ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                                    ui.painter().rect_filled(
+                                        mark,
+                                        CornerRadius::same(10),
+                                        t.accent_soft,
+                                    );
+                                    icons::paint_ui_icon(
+                                        ui.painter(),
+                                        mark.shrink(8.0),
+                                        UiIcon::Layers,
+                                        t.accent,
+                                    );
+                                    ui.label(theme::type_card_title("Export summary", t));
                                 });
                                 ui.add_space(crate::theme::SP_12);
                                 let total = self.organize_pages.len();
-                                let rotated = self.organize_pages.iter().filter(|p| p.rotation_delta.rem_euclid(360) != 0).count();
-                                let orig_total = self.single_info.as_ref().map(|i| i.page_count).unwrap_or(total);
+                                if !self.organize_selected.is_empty() {
+                                    ui.label(theme::type_caption(
+                                        format!(
+                                            "{} of {total} pages selected",
+                                            self.organize_selected.len()
+                                        ),
+                                        t,
+                                    ));
+                                }
+                                let rotated = self
+                                    .organize_pages
+                                    .iter()
+                                    .filter(|p| p.rotation_delta.rem_euclid(360) != 0)
+                                    .count();
+                                let orig_total = self
+                                    .single_info
+                                    .as_ref()
+                                    .map(|i| i.page_count)
+                                    .unwrap_or(total);
                                 let removed = orig_total.saturating_sub(total);
 
-                                let stat_row = |ui: &mut egui::Ui, icon: UiIcon, label: &str, value: String, color: Color32| {
-                                    let width = ui.available_width();
-                                    let (r, _) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::hover());
-                                    ui.painter().rect(r, CornerRadius::same(10), t.surface_elevated, t.hairline_soft(), StrokeKind::Middle);
-                                    let tile = Rect::from_center_size(Pos2::new(r.left() + 25.0, r.center().y), Vec2::splat(30.0));
-                                    ui.painter().rect_filled(tile, CornerRadius::same(9), color.linear_multiply(0.14));
-                                    icons::paint_ui_icon(ui.painter(), tile.shrink(7.0), icon, color);
-                                    ui.painter().text(Pos2::new(tile.right() + 10.0, r.center().y), egui::Align2::LEFT_CENTER, label, theme::font_caption(), t.text_secondary);
-                                    ui.painter().text(Pos2::new(r.right() - 12.0, r.center().y), egui::Align2::RIGHT_CENTER, value, theme::font_section(), t.text_primary);
-                                    ui.add_space(SP_8);
-                                };
-                                stat_row(ui, UiIcon::File, "Pages to save", total.to_string(), t.accent);
-                                stat_row(ui, UiIcon::RotateRight, "Rotated", rotated.to_string(), Color32::from_rgb(0xE2, 0x9A, 0x3B));
-                                stat_row(ui, UiIcon::Trash, "Removed", removed.to_string(), Color32::from_rgb(0xE1, 0x67, 0x78));
-                                ui.add_space(crate::theme::SP_12);
-                                ui.label(crate::theme::type_muted("Ctrl / Shift + click selects multiple pages. Press Space to preview.", t));
-
+                                let stat_row =
+                                    |ui: &mut egui::Ui,
+                                     icon: UiIcon,
+                                     label: &str,
+                                     value: String,
+                                     color: Color32| {
+                                        let width = ui.available_width();
+                                        let (r, _) = ui.allocate_exact_size(
+                                            Vec2::new(width, 36.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().line_segment(
+                                            [r.left_bottom(), r.right_bottom()],
+                                            t.hairline_soft(),
+                                        );
+                                        let tile = Rect::from_center_size(
+                                            Pos2::new(r.left() + 15.0, r.center().y),
+                                            Vec2::splat(32.0),
+                                        );
+                                        icons::paint_ui_icon(
+                                            ui.painter(),
+                                            tile.shrink(7.0),
+                                            icon,
+                                            color,
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(tile.right() + 10.0, r.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            label,
+                                            theme::font_caption(),
+                                            t.text_secondary,
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(r.right() - 12.0, r.center().y),
+                                            egui::Align2::RIGHT_CENTER,
+                                            value,
+                                            theme::font_section(),
+                                            t.text_primary,
+                                        );
+                                    };
+                                stat_row(
+                                    ui,
+                                    UiIcon::File,
+                                    "Pages to save",
+                                    total.to_string(),
+                                    t.accent,
+                                );
+                                stat_row(
+                                    ui,
+                                    UiIcon::RotateRight,
+                                    "Rotated",
+                                    rotated.to_string(),
+                                    Color32::from_rgb(0xE2, 0x9A, 0x3B),
+                                );
+                                stat_row(
+                                    ui,
+                                    UiIcon::Trash,
+                                    "Removed",
+                                    removed.to_string(),
+                                    Color32::from_rgb(0xE1, 0x67, 0x78),
+                                );
+                                ui.add_space(SP_4);
                                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                                    if crate::ui_kit::primary_button_with_icon(ui, Some(UiIcon::Check), "Export organized PDF", !self.organize_pages.is_empty(), true).clicked() {
+                                    if crate::ui_kit::primary_button_with_icon(
+                                        ui,
+                                        Some(UiIcon::Check),
+                                        "Export PDF",
+                                        !self.organize_pages.is_empty(),
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
                                         if let Err(err) = self.validate_for_save(Tool::Organize) {
                                             self.status = StatusMessage::Error(err);
                                         } else {
-                                            self.save_pdf_dialog(DialogTarget::SaveOrganize, "organized.pdf");
+                                            self.save_pdf_dialog(
+                                                DialogTarget::SaveOrganize,
+                                                "organized.pdf",
+                                            );
                                         }
                                     }
                                 });
@@ -6819,7 +6723,7 @@ impl RustPdfApp {
                         w,
                         h,
                         "Drop images here",
-                        "or click anywhere inside this box to select PNG, JPG, WebP",
+                        "PNG, JPG or WebP",
                     ) {
                         this.pick_images_async();
                     }
@@ -8120,7 +8024,7 @@ impl RustPdfApp {
             avail_w,
             150.0,
             "Drop files here",
-            "Drag and drop PDFs to add them to the batch, or click to browse",
+            "Click to browse for PDF files",
         ) {
             self.pick_batch_pdfs_async();
         }
@@ -8647,6 +8551,25 @@ impl RustPdfApp {
     }
 
     fn ui_view(&mut self, ui: &mut egui::Ui) {
+        if self.single_pdf.is_none() && self.viewer.path().is_none() {
+            ui_kit::tool_header(
+                ui,
+                IconKind::View,
+                "View PDF",
+                "Read, zoom and navigate your document.",
+            );
+            ui.add_space(SP_12);
+            if ui_kit::drop_zone(
+                ui,
+                ui.available_width(),
+                ui.available_height().clamp(260.0, 420.0),
+                "Drop a PDF here",
+                "Open a document to start reading",
+            ) {
+                self.pick_single_pdf_async();
+            }
+            return;
+        }
         self.sync_viewer_with_active_pdf();
         let allow_shortcuts = !self.show_shortcuts
             && !self.is_busy()
@@ -8875,7 +8798,7 @@ impl RustPdfApp {
         let mut dirty = false;
 
         ui_kit::card(ui, SP_24 as i8, |ui| {
-            ui.set_width((w - SP_32 - SP_16).max(260.0));
+            ui.set_width((w - SP_32 - SP_16 - 2.0).max(260.0));
 
             // Appearance (Light / Dark / System)
             ui_kit::settings_row(
@@ -9114,4 +9037,101 @@ impl RustPdfApp {
             self.config.save();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tool_layouts_fit_workspace() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut failures = Vec::new();
+    for (width, height) in [
+        (748.0, 524.0),
+        (864.0, 524.0),
+        (948.0, 648.0),
+        (1244.0, 748.0),
+    ] {
+        for tool in std::iter::once(Tool::Organize)
+            .chain(
+                ALL_TOOLS
+                    .iter()
+                    .map(|m| m.tool)
+                    .filter(|t| *t != Tool::Organize),
+            )
+            .chain([Tool::Home, Tool::Batch, Tool::Settings])
+        {
+            let mut app = RustPdfApp::default();
+            app.active_tool = tool;
+            app.config.recent_files.clear();
+            for loaded in [false, true] {
+                if loaded && tool != Tool::Home {
+                    app.single_pdf =
+                        Some(PathBuf::from(format!("{}.pdf", "long name ".repeat(14))));
+                    app.organize_pages = (1..=12)
+                        .map(|original_page| PageTransform {
+                            original_page,
+                            rotation_delta: 0,
+                        })
+                        .collect();
+                    app.organize_selected.insert(2);
+                    let path = app.single_pdf.clone().unwrap();
+                    app.single_info = Some(PdfInfo {
+                        page_count: 12,
+                        file_size_bytes: 1200000,
+                        version: "1.7".into(),
+                        is_encrypted: false,
+                        metadata: Default::default(),
+                        bookmarks: vec![],
+                        page_sizes_pt: vec![(595.0, 842.0); 12],
+                    });
+                    app.viewer.set_layout_fixture(path.clone(), 12);
+                    app.viewer_synced_request_id = app.active_doc_request_id;
+                    app.merge_files = vec![path.clone(), "second.pdf".into()];
+                    app.batch_files = app.merge_files.clone();
+                    app.img2pdf_files = vec![path.with_extension("png")];
+                }
+                theme::apply_studio_theme(&ctx, loaded);
+                let size = Vec2::new(width, height);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| {
+                            app.tool_content(ui);
+                            if ui.min_rect().width() > width + 1.0 {
+                                failures.push(format!(
+                                    "{tool:?} loaded={loaded}: {} > {width}",
+                                    ui.min_rect().width()
+                                ));
+                            }
+                        });
+                });
+                let mut labels = Vec::new();
+                for shape in output.shapes {
+                    if let egui::Shape::Text(text) = shape.shape {
+                        for row in &text.galley.rows {
+                            let rect = row
+                                .rect
+                                .translate(text.pos.to_vec2())
+                                .intersect(shape.clip_rect);
+                            if rect.width() < 4.0 || rect.height() < 5.0 {
+                                continue;
+                            }
+                            let label = text.galley.text().to_owned();
+                            for (bounds, other) in &labels {
+                                if rect.shrink(1.5).intersects(*bounds) {
+                                    failures.push(format!("{tool:?} {width} loaded={loaded}: {label} overlaps {other}"));
+                                }
+                            }
+                            labels.push((rect, label));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

@@ -19,9 +19,9 @@ pub const SP_28: f32 = 28.0;
 pub const SP_32: f32 = 32.0;
 pub const SP_40: f32 = 40.0;
 
-/// Strict radii: 6 (controls), 10 (cards)
-pub const RADIUS_CONTROL: u8 = 6;
-pub const RADIUS_CARD: u8 = 10;
+/// Strict radii: 8 (controls), 12 (cards)
+pub const RADIUS_CONTROL: u8 = 8;
+pub const RADIUS_CARD: u8 = 12;
 
 /// Unified control & icon dimensions
 pub const CONTROL_H: f32 = 36.0;
@@ -84,7 +84,7 @@ pub struct Tokens {
     pub text_secondary: Color32,
     pub text_muted: Color32,
 
-    // Primary accent — RustPDF rust orange ONLY
+    // Primary accent — indigo
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_pressed: Color32,
@@ -116,27 +116,27 @@ pub struct Tokens {
 impl Tokens {
     pub const LIGHT: Self = Self {
         dark: false,
-        bg_app: Color32::from_rgb(0xEE, 0xF4, 0xDE),
-        bg_sidebar: Color32::from_rgb(0xDF, 0xE9, 0xD8),
-        bg_topbar: Color32::from_rgb(0xF4, 0xF4, 0xE8),
-        surface: Color32::from_rgb(0xF8, 0xF6, 0xE9),
-        surface_elevated: Color32::from_rgb(0xFD, 0xFA, 0xEF),
-        surface_subtle: Color32::from_rgb(0xEB, 0xF1, 0xDC),
-        surface_hover: Color32::from_rgb(0xEF, 0xED, 0xFF),
-        surface_pressed: Color32::from_rgb(0xE1, 0xDD, 0xFA),
-        card_hover_bg: Color32::from_rgb(0xF2, 0xF1, 0xFF),
+        bg_app: Color32::from_rgb(246, 247, 251),
+        bg_sidebar: Color32::from_rgb(255, 255, 255),
+        bg_topbar: Color32::from_rgb(255, 255, 255),
+        surface: Color32::from_rgb(255, 255, 255),
+        surface_elevated: Color32::from_rgb(255, 255, 255),
+        surface_subtle: Color32::from_rgb(241, 243, 248),
+        surface_hover: Color32::from_rgb(238, 240, 255),
+        surface_pressed: Color32::from_rgb(227, 230, 250),
+        card_hover_bg: Color32::from_rgb(246, 247, 255),
         backdrop: Color32::from_rgba_premultiplied(12, 14, 18, 86),
-        border: Color32::from_rgb(0xD6, 0xE0, 0xC7),
-        border_soft: Color32::from_rgb(0xE5, 0xEC, 0xD9),
-        border_strong: Color32::from_rgb(0xB9, 0xC0, 0xDD),
-        text_primary: Color32::from_rgb(0x20, 0x24, 0x3A),
-        text_secondary: Color32::from_rgb(0x60, 0x68, 0x85),
-        text_muted: Color32::from_rgb(0x73, 0x7C, 0x70),
-        accent: Color32::from_rgb(0x58, 0x45, 0xF5),
-        accent_hover: Color32::from_rgb(0x49, 0x35, 0xDE),
-        accent_pressed: Color32::from_rgb(0x3E, 0x35, 0xAE),
-        accent_soft: Color32::from_rgb(0xE9, 0xE6, 0xFF),
-        accent_border: Color32::from_rgb(0xC9, 0xC2, 0xF5),
+        border: Color32::from_rgb(225, 229, 238),
+        border_soft: Color32::from_rgb(234, 237, 244),
+        border_strong: Color32::from_rgb(197, 204, 220),
+        text_primary: Color32::from_rgb(24, 29, 50),
+        text_secondary: Color32::from_rgb(85, 96, 120),
+        text_muted: Color32::from_rgb(105, 116, 138),
+        accent: Color32::from_rgb(81, 70, 219),
+        accent_hover: Color32::from_rgb(68, 56, 197),
+        accent_pressed: Color32::from_rgb(54, 44, 165),
+        accent_soft: Color32::from_rgb(238, 238, 255),
+        accent_border: Color32::from_rgb(210, 210, 255),
         accent_fg: Color32::WHITE,
         success: Color32::from_rgb(0x19, 0x7A, 0x4A), // #197A4A success
         success_bg: Color32::from_rgb(0xEA, 0xF5, 0xEE),
@@ -353,8 +353,17 @@ pub fn install_fonts(ctx: &egui::Context) {
         if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
             fam.insert(0, "segoe_ui".to_owned());
         }
-        ctx.set_fonts(fonts);
     }
+    fonts.font_data.insert(
+        "lucide".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/lucide.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name("lucide".into()), vec!["lucide".into()]);
+    ctx.set_fonts(fonts);
 }
 
 // =============================================================================
@@ -420,9 +429,9 @@ pub fn apply_studio_theme(ctx: &egui::Context, dark: bool) {
     style.spacing.button_padding = egui::vec2(SP_12, SP_8);
     style.spacing.window_margin = Margin::same(SP_16 as i8);
     style.spacing.interact_size = egui::vec2(CONTROL_H, CONTROL_H);
-    style.spacing.scroll.bar_width = 10.0;
+    style.spacing.scroll.bar_width = 5.0;
     style.spacing.scroll.bar_inner_margin = 3.0;
-    style.spacing.scroll.floating = false;
+    style.spacing.scroll.floating = true;
 
     ctx.set_style(style);
 }
