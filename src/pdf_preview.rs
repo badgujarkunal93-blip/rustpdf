@@ -52,6 +52,8 @@ impl Drop for WinRtApartmentGuard {
         // Flush cached WinRT/COM activation DLLs (such as `Windows.Data.Pdf.dll`) while the
         // apartment and driver threads are still alive, avoiding GPU driver teardown crashes
         // inside `LdrShutdownProcess` on process exit.
+        // SAFETY: Releases unused COM/WinRT activation DLLs on the calling apartment thread
+        // before process exit; passing (0, 0) flushes immediately without reserved args.
         unsafe {
             windows::Win32::System::Com::CoFreeUnusedLibrariesEx(0, 0);
         }

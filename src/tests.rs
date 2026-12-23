@@ -2296,3 +2296,80 @@ fn phase4_large_500_page_and_unicode_path() {
         50
     );
 }
+
+#[test]
+fn cli_launch_args_and_hotkey_config_roundtrip() {
+    use crate::config::{AppConfig, QuickOpenHotkey};
+    use crate::windows_integration::parse_launch_args;
+
+    let a1 = parse_launch_args(["--view", r"C:\docs\guide.pdf"]);
+    assert!(a1.open_in_viewer);
+    assert_eq!(
+        a1.path.as_deref().and_then(|p| p.to_str()),
+        Some(r"C:\docs\guide.pdf")
+    );
+
+    let a2 = parse_launch_args([r"C:\docs\guide.pdf"]);
+    assert!(!a2.open_in_viewer);
+    assert_eq!(
+        a2.path.as_deref().and_then(|p| p.to_str()),
+        Some(r"C:\docs\guide.pdf")
+    );
+
+    let a3 = parse_launch_args(["--view", r"C:\docs\notes.txt"]);
+    assert!(a3.open_in_viewer);
+    assert!(a3.path.is_none());
+
+    let mut cfg = AppConfig::default();
+    cfg.quick_open_hotkey = QuickOpenHotkey::AltSpace;
+    let json = cfg.to_json();
+    let parsed = AppConfig::from_json(&json);
+    assert_eq!(parsed.quick_open_hotkey, QuickOpenHotkey::AltSpace);
+}
+
+#[test]
+fn bookmarks_preserve_children_under_header_without_dest() {
+    use crate::pdf_engine::*;
+    use lopdf::{dictionary, Document, Object};
+
+    let dir = TempDirGuard::new("bm_header_nodest");
+    let src = dir.join("base.pdf");
+    p2_make_pdf(&src, 3, "Bookmark Test");
+
+    let mut doc = Document::load(&src).unwrap();
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    let catalog_id = doc.catalog().unwrap().clone();
+    let _ = catalog_id;
+    let root_id = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+
+    // Child bookmark pointing to page 2
+    let child_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Title" => Object::string_literal("Child Section"),
+        "Dest" => vec![Object::Reference(pages[1]), Object::Name(b"Fit".to_vec())],
+    }));
+    // Parent header bookmark with NO Dest or A action
+    let header_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Title" => Object::string_literal("Unlinked Header"),
+        "First" => child_id,
+        "Last" => child_id,
+        "Count" => 1_i64,
+    }));
+    let outlines_id = doc.add_object(Object::Dictionary(dictionary! {
+        "Type" => "Outlines",
+        "First" => header_id,
+        "Last" => header_id,
+        "Count" => 1_i64,
+    }));
+    if let Ok(Object::Dictionary(cat)) = doc.get_object_mut(root_id) {
+        cat.set("Outlines", outlines_id);
+    }
+    doc.save(&src).unwrap();
+
+    let info = inspect_pdf(&src).unwrap();
+    let flat = flatten_bookmarks(&info.bookmarks);
+    assert!(
+        flat.iter()
+            .any(|(title, page)| title == "Child Section" && *page == 2),
+        "expected nested Child Section under destinationless header, got: {flat:?}"
+    );
+}

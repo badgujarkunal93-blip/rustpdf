@@ -378,10 +378,8 @@ fn load_editable_pdf(path: &Path) -> Result<Document> {
 }
 
 fn ensure_doc_decrypted(doc: &mut Document) -> Result<()> {
-    if doc.is_encrypted() {
-        if doc.decrypt("").is_err() || doc.is_encrypted() {
-            bail!("PDF is password-protected. Unlock it first using Unlock PDF.");
-        }
+    if doc.is_encrypted() && (doc.decrypt("").is_err() || doc.is_encrypted()) {
+        bail!("PDF is password-protected. Unlock it first using Unlock PDF.");
     }
     doc.encryption_state = None;
     Ok(())
@@ -567,7 +565,7 @@ fn parse_box_array(doc: &Document, obj: &Object) -> Option<[f32; 4]> {
 }
 
 fn normalize_rotation(deg: i32) -> i32 {
-    let r = ((deg % 360) + 360) % 360;
+    let r = deg.rem_euclid(360);
     match r {
         90 | 180 | 270 => r,
         _ => 0,
@@ -1129,10 +1127,10 @@ fn extract_bookmarks_from_doc(doc: &Document) -> Vec<Bookmark> {
                 None
             };
 
+            let child = dict.get(b"First").ok().and_then(|o| o.as_reference().ok());
             if !title.trim().is_empty() {
                 if let Some(p) = page_num {
                     let mut bm = Bookmark::new(title, p);
-                    let child = dict.get(b"First").ok().and_then(|o| o.as_reference().ok());
                     if child.is_some() {
                         walk(
                             doc,
@@ -1146,7 +1144,30 @@ fn extract_bookmarks_from_doc(doc: &Document) -> Vec<Bookmark> {
                         );
                     }
                     out.push(bm);
+                } else if child.is_some() {
+                    // Header bookmark without destination: preserve nested child bookmarks.
+                    walk(
+                        doc,
+                        child,
+                        page_id_to_num,
+                        ordered_pages,
+                        named_dests,
+                        visited,
+                        out,
+                        depth + 1,
+                    );
                 }
+            } else if child.is_some() {
+                walk(
+                    doc,
+                    child,
+                    page_id_to_num,
+                    ordered_pages,
+                    named_dests,
+                    visited,
+                    out,
+                    depth + 1,
+                );
             }
 
             cur = dict.get(b"Next").ok().and_then(|o| o.as_reference().ok());
@@ -2175,11 +2196,14 @@ fn decode_image_stream_to_dynamic(doc: &Document, stream: &Stream) -> Option<Dyn
                 }
                 return RgbImage::from_raw(w, h, rgb).map(DynamicImage::ImageRgb8);
             }
-            let channels = color_space_channels(doc, cs_obj.unwrap())?;
+            let Some(cs) = cs_obj else {
+                return None;
+            };
+            let channels = color_space_channels(doc, cs)?;
             samples_to_dynamic_image(&plain, w, h, channels, bpc)
         }
-        Some(_) => {
-            let channels = color_space_channels(doc, cs_obj.unwrap())?;
+        Some(cs) => {
+            let channels = color_space_channels(doc, cs)?;
             samples_to_dynamic_image(&plain, w, h, channels, bpc)
         }
         None => {
@@ -3763,15 +3787,17 @@ pub fn edit_bookmarks_cancellable(
         doc.objects.insert(item_ids[i], Object::Dictionary(dict));
     }
 
-    doc.objects.insert(
-        outlines_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Outlines",
-            "First" => *item_ids.first().unwrap(),
-            "Last" => *item_ids.last().unwrap(),
-            "Count" => item_ids.len() as i64,
-        }),
-    );
+    if let (Some(&first_id), Some(&last_id)) = (item_ids.first(), item_ids.last()) {
+        doc.objects.insert(
+            outlines_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Outlines",
+                "First" => first_id,
+                "Last" => last_id,
+                "Count" => item_ids.len() as i64,
+            }),
+        );
+    }
 
     if let Ok(Object::Dictionary(cat)) = doc.get_object_mut(catalog_id) {
         cat.set("Outlines", outlines_id);

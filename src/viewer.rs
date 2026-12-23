@@ -1,5 +1,5 @@
 use crate::icons::{self, IconKind, UiIcon};
-use crate::pdf_engine::{Bookmark, PdfInfo};
+use crate::pdf_engine::Bookmark;
 use crate::pdf_preview::{PdfSession, RenderedPage};
 use crate::theme::{self, SP_12, SP_16, SP_24, SP_32, SP_4, SP_8};
 use crate::ui_kit;
@@ -1249,7 +1249,6 @@ impl ViewerState {
         let gap = PAGE_GAP;
         let scroll_allowance = 18.0_f32;
         let content_w = (width - scroll_allowance).max(160.0);
-        let available_w = (content_w - pad * 2.0).max(80.0);
         let available_h = (height - pad * 2.0 - label_h).max(80.0);
         // For fit-width, use the full content width (without side padding) so pages
         // fill the viewport edge-to-edge.
@@ -1286,9 +1285,13 @@ impl ViewerState {
                     );
 
                     if jump_target == Some(page) {
-                        let align = if page == 0 { Align::TOP } else { Align::Center };
+                        let (target_rect, align) = if page == 0 {
+                            (slot_rect, Align::TOP)
+                        } else {
+                            (page_rect, Align::Center)
+                        };
                         ui.scroll_to_rect_animation(
-                            page_rect,
+                            target_rect,
                             Some(align),
                             egui::style::ScrollAnimation::none(),
                         );

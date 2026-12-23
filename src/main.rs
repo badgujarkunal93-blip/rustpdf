@@ -10,10 +10,10 @@ mod tests;
 mod theme;
 mod ui_kit;
 mod viewer;
+mod windows_integration;
 
 use app::RustPdfApp;
 use std::io::Write;
-use std::path::PathBuf;
 
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
@@ -49,13 +49,9 @@ fn load_app_icon() -> Option<egui::IconData> {
 fn main() -> eframe::Result<()> {
     install_panic_hook();
     let cfg = config::AppConfig::load();
-    let cli_pdf: Option<PathBuf> = std::env::args().skip(1).map(PathBuf::from).find(|p| {
-        p.is_file()
-            && p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("pdf"))
-                .unwrap_or(false)
-    });
+    let launch = windows_integration::parse_launch_args(std::env::args().skip(1));
+    let cli_pdf = launch.path.filter(|p| p.is_file());
+    let open_in_viewer = launch.open_in_viewer;
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([
@@ -79,7 +75,11 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let mut app = RustPdfApp::new(cc);
             if let Some(pdf_path) = cli_pdf.clone() {
-                app.open_cli_pdf(pdf_path);
+                if open_in_viewer {
+                    app.open_cli_pdf_in_viewer(pdf_path);
+                } else {
+                    app.open_cli_pdf(pdf_path);
+                }
             }
             Ok(Box::new(app))
         }),

@@ -637,6 +637,11 @@ pub struct RustPdfApp {
     show_shortcuts: bool,
     last_error_raw: Option<String>,
     viewer: crate::viewer::ViewerState,
+    hotkey_guard: Option<crate::windows_integration::GlobalHotkeyGuard>,
+    hotkey_rx: Option<mpsc::Receiver<()>>,
+    hotkey_status: Option<String>,
+    pdf_assoc_registered: bool,
+    pdf_assoc_message: Option<String>,
 }
 
 impl Default for RustPdfApp {
@@ -781,6 +786,11 @@ impl Default for RustPdfApp {
             show_shortcuts: false,
             last_error_raw: None,
             viewer: crate::viewer::ViewerState::default(),
+            hotkey_guard: None,
+            hotkey_rx: None,
+            hotkey_status: None,
+            pdf_assoc_registered: false,
+            pdf_assoc_message: None,
         }
     }
 }
@@ -1007,12 +1017,44 @@ impl RustPdfApp {
             .clone()
             .or_else(|| cfg.last_used_dir.clone());
         app.config = cfg;
+        app.pdf_assoc_registered = crate::windows_integration::is_registered_pdf_handler();
+        if app.config.quick_open_hotkey != crate::config::QuickOpenHotkey::Off {
+            app.apply_global_hotkey(&cc.egui_ctx, app.config.quick_open_hotkey);
+        }
         app
+    }
+
+    fn apply_global_hotkey(&mut self, ctx: &egui::Context, hotkey: crate::config::QuickOpenHotkey) {
+        self.hotkey_guard = None;
+        self.hotkey_rx = None;
+        self.hotkey_status = None;
+        if hotkey == crate::config::QuickOpenHotkey::Off {
+            return;
+        }
+        match crate::windows_integration::GlobalHotkeyGuard::start(hotkey, ctx.clone()) {
+            Ok((guard, rx)) => {
+                self.hotkey_guard = Some(guard);
+                self.hotkey_rx = Some(rx);
+                self.hotkey_status = Some(format!(
+                    "Listening for {} system-wide while RustPDF is running.",
+                    hotkey.label()
+                ));
+            }
+            Err(err) => {
+                self.hotkey_status = Some(err.to_string());
+            }
+        }
     }
 
     pub fn open_cli_pdf(&mut self, path: PathBuf) {
         self.record_recent_file(&path);
         self.navigate_to(Tool::Organize);
+        self.load_single_pdf(path);
+    }
+
+    pub fn open_cli_pdf_in_viewer(&mut self, path: PathBuf) {
+        self.record_recent_file(&path);
+        self.navigate_to(Tool::View);
         self.load_single_pdf(path);
     }
 
@@ -1477,6 +1519,22 @@ impl RustPdfApp {
     }
 
     fn poll_background(&mut self, ctx: &egui::Context) {
+        // Poll optional global quick-open hotkey (Alt+Space / Ctrl+Alt+P)
+        let mut hotkey_fired = false;
+        if let Some(rx) = &self.hotkey_rx {
+            while rx.try_recv().is_ok() {
+                hotkey_fired = true;
+            }
+        }
+        if hotkey_fired {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.navigate_to(Tool::View);
+            if self.single_pdf.is_none() {
+                self.pick_single_pdf_async();
+            }
+        }
+
         // 0. Poll parallel batch updates
         let mut batch_disconnected = false;
         if let Some(rx) = &self.batch_rx {
@@ -3163,23 +3221,32 @@ impl eframe::App for RustPdfApp {
         let is_hovering_files = !is_busy && ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         if !is_busy {
-            let (ctrl_k, ctrl_o, ctrl_s, esc, qmark, alt_left, alt_right) = ctx.input(|i| {
-                (
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::K),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::O),
-                    i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::S),
-                    i.key_pressed(egui::Key::Escape),
-                    i.events
-                        .iter()
-                        .any(|e| matches!(e, egui::Event::Text(txt) if txt == "?")),
-                    i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
-                    i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowRight),
-                )
-            });
+            let (ctrl_k, ctrl_o, ctrl_s, alt_space, esc, qmark, alt_left, alt_right) =
+                ctx.input(|i| {
+                    (
+                        i.modifiers.ctrl && i.key_pressed(egui::Key::K),
+                        i.modifiers.ctrl && i.key_pressed(egui::Key::O),
+                        i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::S),
+                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::Space),
+                        i.key_pressed(egui::Key::Escape),
+                        i.events
+                            .iter()
+                            .any(|e| matches!(e, egui::Event::Text(txt) if txt == "?")),
+                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
+                        i.modifiers.alt
+                            && !i.modifiers.ctrl
+                            && i.key_pressed(egui::Key::ArrowRight),
+                    )
+                });
 
             if ctrl_k {
                 self.navigate_to(Tool::Home);
                 ctx.memory_mut(|m| m.request_focus(egui::Id::new("home_search_input")));
+            } else if alt_space {
+                self.navigate_to(Tool::View);
+                if self.single_pdf.is_none() {
+                    self.pick_single_pdf_async();
+                }
             } else if ctrl_o {
                 if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
                     self.navigate_to(Tool::Organize);
@@ -3986,6 +4053,7 @@ impl eframe::App for RustPdfApp {
                             ("Viewer: 0", "Fit page to width"),
                             ("Viewer: F", "Toggle fit width / fit page"),
                             ("Viewer: Home / End", "Jump to first / last page"),
+                            ("Alt+Space", "Quick-open PDF Viewer"),
                             ("Viewer: F11", "Toggle full screen (Esc exits)"),
                         ] {
                             ui.label(RichText::new(k).monospace().strong().color(t.text_primary));
@@ -8873,6 +8941,77 @@ impl RustPdfApp {
                     }
                 },
             );
+
+            // Default PDF Viewer (per-user Windows file association with --view)
+            let assoc_desc = if let Some(msg) = &self.pdf_assoc_message {
+                msg.clone()
+            } else if self.pdf_assoc_registered {
+                "Registered for 'Open with RustPDF' (opens directly in View PDF).".to_string()
+            } else {
+                "Register RustPDF in Windows Default Apps to open PDFs in View PDF mode."
+                    .to_string()
+            };
+            ui_kit::settings_row(ui, "Default PDF Viewer", &assoc_desc, |ui| {
+                if self.pdf_assoc_registered
+                    && ui_kit::ghost_button(ui, "Unregister", false, true).clicked()
+                {
+                    match crate::windows_integration::unregister_pdf_viewer() {
+                        Ok(()) => {
+                            self.pdf_assoc_registered = false;
+                            self.pdf_assoc_message =
+                                Some("Removed RustPDF PDF viewer registration.".to_string());
+                        }
+                        Err(e) => {
+                            self.pdf_assoc_message = Some(format!("Unregister failed: {e}"));
+                        }
+                    }
+                }
+                if ui_kit::secondary_button(ui, "Set Default", true).clicked() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        match crate::windows_integration::register_as_pdf_viewer(&exe) {
+                            Ok(()) => {
+                                self.pdf_assoc_registered = true;
+                                let _ = crate::windows_integration::open_windows_default_apps();
+                                self.pdf_assoc_message = Some(
+                                    "Registered! Choose RustPDF under .pdf in Windows Default Apps."
+                                        .to_string(),
+                                );
+                            }
+                            Err(e) => {
+                                self.pdf_assoc_message = Some(format!("Registration failed: {e}"));
+                            }
+                        }
+                    }
+                }
+            });
+
+            // Quick-Open PDF Viewer global hotkey
+            let hk_desc = self.hotkey_status.clone().unwrap_or_else(|| {
+                "In-app Alt+Space always opens View PDF. Enable a system-wide hotkey while running."
+                    .to_string()
+            });
+            ui_kit::settings_row(ui, "Quick-Open Hotkey", &hk_desc, |ui| {
+                let mut hk_idx = match self.config.quick_open_hotkey {
+                    crate::config::QuickOpenHotkey::Off => 0,
+                    crate::config::QuickOpenHotkey::AltSpace => 1,
+                    crate::config::QuickOpenHotkey::CtrlAltP => 2,
+                };
+                if ui_kit::segmented_control(
+                    ui,
+                    "settings_hotkey_seg",
+                    &["Off", "Alt+Space", "Ctrl+Alt+P"],
+                    &mut hk_idx,
+                ) {
+                    let chosen = match hk_idx {
+                        1 => crate::config::QuickOpenHotkey::AltSpace,
+                        2 => crate::config::QuickOpenHotkey::CtrlAltP,
+                        _ => crate::config::QuickOpenHotkey::Off,
+                    };
+                    self.config.quick_open_hotkey = chosen;
+                    self.apply_global_hotkey(ui.ctx(), chosen);
+                    dirty = true;
+                }
+            });
 
             // Ask before overwrite
             ui_kit::settings_row(

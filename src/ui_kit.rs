@@ -41,7 +41,7 @@ pub fn ellipsize_px(ui: &Ui, text: &str, font: &FontId, max_width: f32) -> Strin
     let mut lo = 0usize;
     let mut hi = chars.len();
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let mut candidate: String = chars[..mid].iter().collect();
         candidate.push('…');
         let w = ui
@@ -816,11 +816,10 @@ pub fn select_input(
                             .color(t.text_primary),
                     )
                     .clicked()
+                    && *selected != idx
                 {
-                    if *selected != idx {
-                        *selected = idx;
-                        changed = true;
-                    }
+                    *selected = idx;
+                    changed = true;
                 }
             }
         });

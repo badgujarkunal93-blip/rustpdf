@@ -95,6 +95,40 @@ impl PreviewQuality {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuickOpenHotkey {
+    #[default]
+    Off,
+    AltSpace,
+    CtrlAltP,
+}
+
+impl QuickOpenHotkey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QuickOpenHotkey::Off => "off",
+            QuickOpenHotkey::AltSpace => "alt_space",
+            QuickOpenHotkey::CtrlAltP => "ctrl_alt_p",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "alt_space" => QuickOpenHotkey::AltSpace,
+            "ctrl_alt_p" => QuickOpenHotkey::CtrlAltP,
+            _ => QuickOpenHotkey::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            QuickOpenHotkey::Off => "Off",
+            QuickOpenHotkey::AltSpace => "Alt+Space",
+            QuickOpenHotkey::CtrlAltP => "Ctrl+Alt+P",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub default_output_dir: Option<PathBuf>,
@@ -104,6 +138,7 @@ pub struct AppConfig {
     pub preview_quality: PreviewQuality,
     pub enable_local_log: bool,
     pub first_run_dismissed: bool,
+    pub quick_open_hotkey: QuickOpenHotkey,
     pub favorites: Vec<String>,
     pub recent_tools: Vec<String>,
     pub recent_files: Vec<PathBuf>,
@@ -121,6 +156,7 @@ impl Default for AppConfig {
             preview_quality: PreviewQuality::Balanced,
             enable_local_log: true,
             first_run_dismissed: false,
+            quick_open_hotkey: QuickOpenHotkey::Off,
             favorites: vec![
                 "Merge".into(),
                 "Compress".into(),
@@ -143,7 +179,7 @@ pub fn app_data_dir() -> PathBuf {
     }
     #[cfg(test)]
     {
-        return std::env::temp_dir().join(format!("rustpdf_test_cfg_{}", std::process::id()));
+        std::env::temp_dir().join(format!("rustpdf_test_cfg_{}", std::process::id()))
     }
     #[cfg(not(test))]
     {
@@ -334,6 +370,10 @@ impl AppConfig {
             "  \"first_run_dismissed\": {},\n",
             self.first_run_dismissed
         ));
+        s.push_str(&format!(
+            "  \"quick_open_hotkey\": \"{}\",\n",
+            self.quick_open_hotkey.as_str()
+        ));
         s.push_str(&format!("  \"window_width\": {:.1},\n", self.window_width));
         s.push_str(&format!(
             "  \"window_height\": {:.1},\n",
@@ -401,6 +441,9 @@ impl AppConfig {
         }
         if let Some(v) = find_json_value(src, "first_run_dismissed").and_then(parse_json_bool) {
             cfg.first_run_dismissed = v;
+        }
+        if let Some(v) = find_json_value(src, "quick_open_hotkey").and_then(parse_json_string) {
+            cfg.quick_open_hotkey = QuickOpenHotkey::from_str(&v);
         }
         if let Some(v) = find_json_value(src, "window_width").and_then(parse_json_f32) {
             cfg.window_width = v.clamp(960.0, 4096.0);
