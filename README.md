@@ -74,7 +74,7 @@ This is a workflow comparison, not a performance or feature ranking against a pa
 
 ### Organize & split
 
-- **View PDF** — Read-only continuous scrolling viewer with zoom, fit to width/page, view-only rotation, full screen, dark and sepia reading themes, page thumbnails, and recent files. Shortcuts: Ctrl+O open, `+`/`-` zoom, `0` fit width, `F` toggle fit width/page, `F11` full screen, `Home`/`End` first/last page.
+- **View PDF** - Read-only viewer for the active PDF with a table-of-contents and thumbnail sidebar, zoom, fit to width/page, view-only rotation, continuous scrolling, and full screen. Shortcuts: `+`/`-` zoom, `0` fit width, `F` toggle fit width/page, `F11` full screen, `Home`/`End` first/last page.
 - **Organize PDFs** — Preview page thumbnails, reorder pages, select multiple pages, rotate or delete, and undo/redo changes.
 - **Merge PDF** — Combine files, reorder them, and enter page ranges for individual files.
 - **Split PDF** — Split by page ranges, every page, fixed page counts, approximate file size, or bookmarks.

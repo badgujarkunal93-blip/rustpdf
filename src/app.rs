@@ -1,8 +1,5 @@
 use crate::icons::{self, IconKind, UiIcon};
-use crate::pdf_engine::{
-    self, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo,
-    PdfMetadata, SortMode,
-};
+use crate::pdf_engine::{self, Bookmark, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo, PdfMetadata, SortMode};
 use crate::theme::{self, SP_12, SP_16, SP_20, SP_24, SP_28, SP_32, SP_4, SP_8};
 use crate::ui_kit::{self, ToastKind};
 use egui::{
@@ -17,6 +14,21 @@ use std::time::{Instant, SystemTime};
 
 const LAZY_CACHE_LIMIT: usize = 120;
 const LAZY_MAX_INFLIGHT: usize = 4;
+
+/// Flatten a tree of Bookmarks into a flat list of (title, page) tuples for editing.
+fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
+    let mut result = Vec::new();
+    fn walk(bm: &Bookmark, out: &mut Vec<(String, u32)>) {
+        out.push((bm.title.clone(), bm.page));
+        for child in &bm.children {
+            walk(child, out);
+        }
+    }
+    for bm in bookmarks {
+        walk(bm, &mut result);
+    }
+    result
+}
 
 #[derive(Debug, Clone)]
 struct CachedFileMeta {
@@ -141,7 +153,6 @@ enum DialogTarget {
     SavePdfToText,
     SaveRedact,
     SplitOutDir,
-    ViewerPdf,
     BatchAdd,
     BatchOutDir,
     DefaultOutputDir,
@@ -473,6 +484,7 @@ pub struct RustPdfApp {
     pending_preview: Option<PreviewTask>,
     next_request_id: u64,
     active_doc_request_id: u64,
+    viewer_synced_request_id: u64,
     preview_textures: Vec<egui::TextureHandle>,
     preview_total_pages: usize,
     preview_page_idx: usize,
@@ -653,6 +665,7 @@ impl Default for RustPdfApp {
             pending_preview: None,
             next_request_id: 0,
             active_doc_request_id: 0,
+            viewer_synced_request_id: 0,
             preview_textures: Vec::new(),
             preview_total_pages: 0,
             preview_page_idx: 0,
@@ -1003,30 +1016,6 @@ impl RustPdfApp {
         self.load_single_pdf(path);
     }
 
-    pub(crate) fn open_viewer_pdf(&mut self, path: PathBuf) {
-        if !path.is_file() {
-            self.status = StatusMessage::Error(format!(
-                "PDF file not found: {}",
-                path.display()
-            ));
-            return;
-        }
-        let is_pdf = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("pdf"))
-            .unwrap_or(false);
-        if !is_pdf {
-            self.status = StatusMessage::Error("View PDF only accepts .pdf files.".into());
-            return;
-        }
-        self.note_used_dir(&path);
-        self.record_recent_file(&path);
-        self.status = StatusMessage::Idle;
-        self.last_output_path = None;
-        self.viewer.open(path);
-    }
-
     fn record_recent_file(&mut self, path: &Path) {
         let pb = path.to_path_buf();
         self.config.recent_files.retain(|p| p != &pb);
@@ -1160,19 +1149,6 @@ impl RustPdfApp {
                 d = d.set_directory(dir);
             }
             DialogResult::File(DialogTarget::SinglePdf, d.pick_file())
-        });
-    }
-
-    fn pick_viewer_pdf_async(&mut self) {
-        let initial = self.last_used_dir.clone();
-        self.open_dialog(move || {
-            let mut d = rfd::FileDialog::new()
-                .set_title("Open PDF to View")
-                .add_filter("PDF", &["pdf"]);
-            if let Some(dir) = initial {
-                d = d.set_directory(dir);
-            }
-            DialogResult::File(DialogTarget::ViewerPdf, d.pick_file())
         });
     }
 
@@ -1490,7 +1466,8 @@ impl RustPdfApp {
             })
             .collect();
         self.meta_edit = info.metadata.clone();
-        self.bookmarks = info.bookmarks.clone();
+        // Flatten bookmarks tree for the Bookmarks editing tool
+        self.bookmarks = flatten_bookmarks(&info.bookmarks);
         self.sig_page = self.sig_page.clamp(1, max_p);
         self.new_bm_page = self.new_bm_page.clamp(1, max_p);
         self.compare_report = None;
@@ -1937,7 +1914,6 @@ impl RustPdfApp {
                 self.img2pdf_files.extend(files);
             }
             DialogResult::File(DialogTarget::SinglePdf, Some(f)) => self.load_single_pdf(f),
-            DialogResult::File(DialogTarget::ViewerPdf, Some(f)) => self.open_viewer_pdf(f),
             DialogResult::File(DialogTarget::SecondPdf, Some(f)) => {
                 self.second_pdf = Some(f);
                 self.compare_report = None;
@@ -2687,7 +2663,7 @@ impl RustPdfApp {
             }
             Tool::View => {
                 if let Some(p) = pdfs.into_iter().next() {
-                    self.open_viewer_pdf(p);
+                    self.load_single_pdf(p);
                 } else {
                     self.last_output_path = None;
                     self.status =
@@ -3024,6 +3000,16 @@ impl RustPdfApp {
     }
 
     #[allow(dead_code)]
+    pub(crate) fn viewer_path(&self) -> Option<&std::path::Path> {
+        self.viewer.path()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn viewer_bookmarks(&self) -> &[Bookmark] {
+        self.viewer.bookmarks()
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn merge_files(&self) -> &[PathBuf] {
         &self.merge_files
     }
@@ -3195,14 +3181,10 @@ impl eframe::App for RustPdfApp {
                 self.navigate_to(Tool::Home);
                 ctx.memory_mut(|m| m.request_focus(egui::Id::new("home_search_input")));
             } else if ctrl_o {
-                if self.active_tool == Tool::View {
-                    self.pick_viewer_pdf_async();
-                } else {
-                    if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
-                        self.navigate_to(Tool::Organize);
-                    }
-                    self.pick_single_pdf_async();
+                if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
+                    self.navigate_to(Tool::Organize);
                 }
+                self.pick_single_pdf_async();
             } else if ctrl_s {
                 self.trigger_active_tool_save();
             } else if qmark && !ctx.wants_keyboard_input() {
@@ -5141,6 +5123,61 @@ impl RustPdfApp {
             ui.add_space(SP_20);
         }
 
+        // Active PDF preview entry point
+        if let Some(active) = self.single_pdf.clone() {
+            let fname = active
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("document.pdf");
+            let meta_line = if let Some(info) = &self.single_info {
+                format!(
+                    "{} page{}  \u{2022}  {}",
+                    info.page_count,
+                    if info.page_count == 1 { "" } else { "s" },
+                    pdf_engine::format_bytes(info.file_size_bytes)
+                )
+            } else {
+                "Inspecting\u{2026}".to_string()
+            };
+            ui_kit::elevated_card(ui, SP_12 as i8, |ui| {
+                ui.set_width((avail_w - SP_24 - 2.0).max(200.0));
+                ui.horizontal(|ui| {
+                    let (ir, _) =
+                        ui.allocate_exact_size(Vec2::splat(theme::ICON_CAT), Sense::hover());
+                    ui.painter().rect_filled(
+                        ir,
+                        CornerRadius::same(theme::RADIUS_CONTROL),
+                        t.accent_soft,
+                    );
+                    icons::paint_ui_icon(ui.painter(), ir.shrink(7.0), UiIcon::Eye, t.accent);
+                    ui.add_space(SP_4);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(theme::type_card_title("Active PDF", t));
+                        ui.label(theme::type_caption(
+                            format!("{fname}  \u{2022}  {meta_line}"),
+                            t,
+                        ));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui_kit::primary_button_with_icon(
+                            ui,
+                            Some(UiIcon::Eye),
+                            "Preview",
+                            true,
+                            false,
+                        )
+                        .on_hover_text("Open the active PDF in View PDF")
+                        .clicked()
+                        {
+                            self.navigate_to(Tool::View);
+                        }
+                    });
+                });
+            });
+            ui.add_space(SP_24);
+        }
+
         let q = self.search_query.trim().to_ascii_lowercase();
 
         // 2. Hero Drop Zone + Quick Actions (equal 220px height, 2×2 equal-height neutral tiles)
@@ -5253,7 +5290,7 @@ impl RustPdfApp {
             }
             ui.add_space(SP_24);
 
-            // 3. Recent Files (one elevated card, aligned baseline header, grid rows)
+            // 4. Recent Files (one elevated card, aligned baseline header, grid rows)
             if !self.config.recent_files.is_empty() {
                 let recents: Vec<PathBuf> =
                     self.config.recent_files.iter().take(5).cloned().collect();
@@ -8525,25 +8562,30 @@ impl RustPdfApp {
         );
     }
 
+    pub(crate) fn sync_viewer_with_active_pdf(&mut self) {
+        let active_pdf = self.single_pdf.clone();
+        let needs_reload = self.viewer_synced_request_id != self.active_doc_request_id
+            || self.viewer.path() != active_pdf.as_deref();
+        if needs_reload {
+            self.viewer_synced_request_id = self.active_doc_request_id;
+            match active_pdf {
+                Some(path) => self.viewer.open(path),
+                None => self.viewer.clear(),
+            }
+        }
+        if let Some(info) = &self.single_info {
+            self.viewer.set_bookmarks(info.bookmarks.clone());
+        }
+    }
+
     fn ui_view(&mut self, ui: &mut egui::Ui) {
-        let recent = self.config.recent_files.clone();
+        self.sync_viewer_with_active_pdf();
         let allow_shortcuts = !self.show_shortcuts
             && !self.is_busy()
             && self.pending_overwrite.is_none()
             && self.pending_clear_queue.is_none()
             && self.password_prompt_path.is_none();
-        let action = self.viewer.ui(ui, &recent, allow_shortcuts);
-        match action {
-            crate::viewer::ViewerAction::None => {}
-            crate::viewer::ViewerAction::OpenFile => {
-                self.pick_viewer_pdf_async();
-                ui.ctx().request_repaint();
-            }
-            crate::viewer::ViewerAction::OpenPath(path) => {
-                self.open_viewer_pdf(path);
-                ui.ctx().request_repaint();
-            }
-        }
+        self.viewer.ui(ui, allow_shortcuts);
     }
 
     fn ui_pdf_to_text(&mut self, ui: &mut egui::Ui) {

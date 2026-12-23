@@ -1,14 +1,6 @@
 use crate::app::{RustPdfApp, Tool};
 use crate::icons;
-use crate::pdf_engine::{
-    self, add_watermark_and_numbers, compare_pdfs, compress_pdf, compress_pdf_cancellable,
-    crop_pdf, edit_bookmarks, edit_metadata, extract_images_from_pdf, flatten_pdf, images_to_pdf,
-    inspect_pdf, merge_pdfs, overlay_pdf, pages_per_sheet, parse_page_ranges, protect_pdf,
-    remove_metadata, remove_pages, repair_pdf, resize_pdf_pages, rotate_pages_bulk, sign_pdf,
-    sort_pages_mode, split_pdf, transform_pages, unlock_pdf, validate_extract_ranges,
-    validate_remove_ranges, web_optimize_pdf, CompressionLevel, PageSizePreset, PageTransform,
-    PdfInfo, PdfMetadata, SortMode, WatermarkOptions,
-};
+use crate::pdf_engine::{self, Bookmark, add_watermark_and_numbers, compare_pdfs, compress_pdf, compress_pdf_cancellable, crop_pdf, edit_bookmarks, edit_metadata, extract_images_from_pdf, flatten_bookmarks, flatten_pdf, images_to_pdf, inspect_pdf, merge_pdfs, overlay_pdf, pages_per_sheet, parse_page_ranges, protect_pdf, remove_metadata, remove_pages, repair_pdf, resize_pdf_pages, rotate_pages_bulk, sign_pdf, sort_pages_mode, split_pdf, transform_pages, unlock_pdf, validate_extract_ranges, validate_remove_ranges, web_optimize_pdf, CompressionLevel, PageSizePreset, PageTransform, PdfInfo, PdfMetadata, SortMode, WatermarkOptions};
 use crate::pdf_preview::{render_pdf_pages, render_pdf_preview};
 use crate::theme::Palette;
 use egui::Color32;
@@ -1381,7 +1373,7 @@ fn m4_tool_24_and_25_edit_metadata_and_bookmarks_utf16be_and_goto() {
     // Inspect reads both /Dest and /A /GoTo /D outlines from complex.pdf
     let init_info = inspect_pdf(&src).unwrap();
     assert_eq!(
-        init_info.bookmarks,
+        flatten_bookmarks(&init_info.bookmarks),
         vec![
             ("Direct Dest".to_string(), 1),
             ("GoTo Action".to_string(), 3)
@@ -1418,7 +1410,7 @@ fn m4_tool_24_and_25_edit_metadata_and_bookmarks_utf16be_and_goto() {
     );
     let b_info = inspect_pdf(&bm_out).unwrap();
     assert_eq!(
-        b_info.bookmarks,
+        flatten_bookmarks(&b_info.bookmarks),
         vec![("序章 — Intro".to_string(), 1), ("Final".to_string(), 3)]
     );
     assert!(edit_bookmarks(&bm_out, &dir.join("bad_bm.pdf"), &[("OOB".into(), 99)]).is_err());
@@ -1674,6 +1666,41 @@ fn m4_app_state_seams_navigation_ingest_and_validation() {
         let upper = PathBuf::from(pdf1.to_string_lossy().to_uppercase());
         assert!(RustPdfApp::paths_match(&pdf1, &upper));
     }
+}
+
+#[test]
+fn viewer_follows_active_pdf_and_bookmarks() {
+    let dir = TempDirGuard::new("viewer_sync");
+    let pdf = dir.join("active.pdf");
+    build_simple_pdf(&pdf, 2, 595.0, 842.0, "Active");
+    let bookmarks = vec![
+        Bookmark::new("Intro".to_string(), 1),
+        Bookmark::new("Details".to_string(), 2),
+    ];
+    let info = PdfInfo {
+        page_count: 2,
+        version: "1.5".into(),
+        file_size_bytes: 1000,
+        is_encrypted: false,
+        metadata: PdfMetadata::default(),
+        page_sizes_pt: vec![(595.0, 842.0); 2],
+        bookmarks: bookmarks.clone(),
+    };
+
+    let mut app = RustPdfApp::new_for_test();
+    app.navigate_to(Tool::View);
+    app.sync_viewer_with_active_pdf();
+    assert!(app.viewer_path().is_none());
+
+    app.set_single_pdf_with_info(pdf.clone(), info);
+    app.sync_viewer_with_active_pdf();
+    assert_eq!(app.viewer_path(), Some(pdf.as_path()));
+    assert_eq!(app.viewer_bookmarks(), bookmarks.as_slice());
+
+    app.clear_single_pdf();
+    app.sync_viewer_with_active_pdf();
+    assert!(app.viewer_path().is_none());
+    assert!(app.viewer_bookmarks().is_empty());
 }
 
 #[test]

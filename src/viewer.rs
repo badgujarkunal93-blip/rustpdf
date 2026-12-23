@@ -1,4 +1,5 @@
 use crate::icons::{self, IconKind, UiIcon};
+use crate::pdf_engine::{Bookmark, PdfInfo};
 use crate::pdf_preview::{PdfSession, RenderedPage};
 use crate::theme::{self, SP_12, SP_16, SP_24, SP_32, SP_4, SP_8};
 use crate::ui_kit;
@@ -28,29 +29,10 @@ const MIN_ZOOM: f32 = 0.10;
 const MAX_ZOOM: f32 = 4.0;
 const ZOOM_STEP: f32 = 1.2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ViewerTheme {
-    Normal,
-    Dark,
-    Sepia,
-}
-
-impl ViewerTheme {
-    fn index(self) -> usize {
-        match self {
-            ViewerTheme::Normal => 0,
-            ViewerTheme::Dark => 1,
-            ViewerTheme::Sepia => 2,
-        }
-    }
-
-    fn from_index(index: usize) -> Self {
-        match index {
-            1 => ViewerTheme::Dark,
-            2 => ViewerTheme::Sepia,
-            _ => ViewerTheme::Normal,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarTab {
+    Toc,
+    Thumbnails,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +48,6 @@ struct PageKey {
     page: usize,
     width_px: u32,
     rotation: u16,
-    theme: ViewerTheme,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,7 +63,6 @@ enum WorkerJob {
         page: usize,
         width_px: u32,
         rotation: u16,
-        theme: ViewerTheme,
     },
     Thumb {
         key: ThumbKey,
@@ -113,13 +93,6 @@ enum WorkerEvent {
     },
 }
 
-#[derive(Debug, Clone)]
-pub enum ViewerAction {
-    None,
-    OpenFile,
-    OpenPath(PathBuf),
-}
-
 pub struct ViewerState {
     generation: u64,
     path: Option<PathBuf>,
@@ -128,18 +101,20 @@ pub struct ViewerState {
     error: Option<String>,
     page_sizes: Vec<(f32, f32)>,
     total_pages: usize,
+    bookmarks: Vec<Bookmark>,
     zoom_mode: ZoomMode,
     custom_zoom: f32,
     last_scale: f32,
     rotation: u16,
-    theme: ViewerTheme,
     current_page: usize,
     page_input: String,
     page_input_has_focus: bool,
     sidebar_open: bool,
+    sidebar_tab: SidebarTab,
     fullscreen: bool,
     scroll_to_page: Option<usize>,
     suppress_detect_frames: u8,
+    sidebar_toc_expanded: HashSet<Vec<usize>>,
 
     cache: HashMap<PageKey, egui::TextureHandle>,
     lru: VecDeque<PageKey>,
@@ -166,18 +141,20 @@ impl Default for ViewerState {
             error: None,
             page_sizes: Vec::new(),
             total_pages: 0,
+            bookmarks: Vec::new(),
             zoom_mode: ZoomMode::FitWidth,
             custom_zoom: 1.0,
             last_scale: 1.0,
             rotation: 0,
-            theme: ViewerTheme::Normal,
             current_page: 0,
             page_input: "1".to_string(),
             page_input_has_focus: false,
             sidebar_open: true,
+            sidebar_tab: SidebarTab::Thumbnails,
             fullscreen: false,
             scroll_to_page: None,
             suppress_detect_frames: 0,
+            sidebar_toc_expanded: HashSet::new(),
             cache: HashMap::new(),
             lru: VecDeque::new(),
             pending: HashSet::new(),
@@ -242,15 +219,10 @@ fn viewer_worker(
                 page,
                 width_px,
                 rotation,
-                theme,
             } => {
                 let result = session
                     .render_page(page, width_px)
-                    .map(|rp| {
-                        let mut rp = rotate_page(rp, rotation);
-                        apply_theme(&mut rp, theme);
-                        rp
-                    })
+                    .map(|rp| rotate_page(rp, rotation))
                     .map_err(|err| format!("{err:#}"));
                 if event_tx
                     .send(WorkerEvent::PageDone {
@@ -320,39 +292,6 @@ fn rotate_page(rp: RenderedPage, rotation: u16) -> RenderedPage {
     }
 }
 
-fn apply_theme(rp: &mut RenderedPage, theme: ViewerTheme) {
-    match theme {
-        ViewerTheme::Normal => {}
-        ViewerTheme::Sepia => {
-            for px in rp.rgba.chunks_exact_mut(4) {
-                let lum = 0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32;
-                px[0] = (lum * 1.07 + 12.0).clamp(0.0, 255.0) as u8;
-                px[1] = (lum * 0.94 + 6.0).clamp(0.0, 255.0) as u8;
-                px[2] = (lum * 0.72).clamp(0.0, 255.0) as u8;
-            }
-        }
-        ViewerTheme::Dark => {
-            // Invert luminance while keeping chrominance so text pages become
-            // dark paper with light ink and images keep roughly their hue.
-            for px in rp.rgba.chunks_exact_mut(4) {
-                let r = px[0] as f32;
-                let g = px[1] as f32;
-                let b = px[2] as f32;
-                let y = 0.299 * r + 0.587 * g + 0.114 * b;
-                let i = 0.596 * r - 0.274 * g - 0.322 * b;
-                let q = 0.211 * r - 0.523 * g + 0.312 * b;
-                let y2 = (240.0 - y * 0.86).clamp(0.0, 255.0);
-                let nr = y2 + 0.956 * i + 0.621 * q;
-                let ng = y2 - 0.272 * i - 0.647 * q;
-                let nb = y2 - 1.106 * i + 1.703 * q;
-                px[0] = nr.clamp(0.0, 255.0) as u8;
-                px[1] = ng.clamp(0.0, 255.0) as u8;
-                px[2] = nb.clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-}
-
 pub(crate) fn quantize_render_width(display_w: f32, pixels_per_point: f32) -> u32 {
     let raw = (display_w * pixels_per_point).round();
     let raw = if raw.is_finite() { raw.max(1.0) } else { MIN_RENDER_WIDTH as f32 };
@@ -373,6 +312,54 @@ fn rotated_dims(size: (f32, f32), rotation: u16) -> (f32, f32) {
 impl ViewerState {
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen
+    }
+
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.path.as_deref()
+    }
+
+    pub fn bookmarks(&self) -> &[Bookmark] {
+        &self.bookmarks
+    }
+
+    pub fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
+        if self.bookmarks != bookmarks {
+            self.bookmarks = bookmarks;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if self.path.is_none() {
+            return;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.path = None;
+        self.file_size = 0;
+        self.loading = false;
+        self.error = None;
+        self.page_sizes.clear();
+        self.total_pages = 0;
+        self.bookmarks.clear();
+        self.zoom_mode = ZoomMode::FitWidth;
+        self.custom_zoom = 1.0;
+        self.last_scale = 1.0;
+        self.rotation = 0;
+        self.current_page = 0;
+        self.page_input = "1".to_string();
+        self.page_input_has_focus = false;
+        self.sidebar_tab = SidebarTab::Thumbnails;
+        self.scroll_to_page = None;
+        self.suppress_detect_frames = 0;
+        self.sidebar_toc_expanded.clear();
+        self.cache.clear();
+        self.lru.clear();
+        self.pending.clear();
+        self.failed.clear();
+        self.thumbs.clear();
+        self.thumb_lru.clear();
+        self.thumb_pending.clear();
+        self.thumb_failed.clear();
+        self.job_tx = None;
     }
 
     pub fn set_fullscreen(&mut self, enabled: bool, ctx: &egui::Context) {
@@ -396,6 +383,7 @@ impl ViewerState {
         self.error = None;
         self.page_sizes.clear();
         self.total_pages = 0;
+        self.bookmarks.clear();
         self.zoom_mode = ZoomMode::FitWidth;
         self.custom_zoom = 1.0;
         self.last_scale = 1.0;
@@ -403,8 +391,10 @@ impl ViewerState {
         self.current_page = 0;
         self.page_input = "1".to_string();
         self.page_input_has_focus = false;
+        self.sidebar_tab = SidebarTab::Thumbnails;
         self.scroll_to_page = None;
         self.suppress_detect_frames = 0;
+        self.sidebar_toc_expanded.clear();
 
         self.cache.clear();
         self.lru.clear();
@@ -483,8 +473,8 @@ impl ViewerState {
                             );
                             let tex = ctx.load_texture(
                                 format!(
-                                    "viewer_page_{}_{}_{}_{}_{}",
-                                    key.generation, key.page, key.width_px, key.rotation, key.theme.index()
+                                    "viewer_page_{}_{}_{}_{}",
+                                    key.generation, key.page, key.width_px, key.rotation
                                 ),
                                 img,
                                 egui::TextureOptions::LINEAR,
@@ -564,7 +554,6 @@ impl ViewerState {
             page,
             width_px,
             rotation: self.rotation,
-            theme: self.theme,
         };
         if self.cache.contains_key(&key)
             || self.pending.contains(&key)
@@ -581,7 +570,6 @@ impl ViewerState {
             page,
             width_px,
             rotation: self.rotation,
-            theme: self.theme,
         };
         if tx.send(job).is_ok() {
             self.pending.insert(key);
@@ -624,6 +612,14 @@ impl ViewerState {
         self.page_input = (page + 1).to_string();
         self.scroll_to_page = Some(page);
         self.suppress_detect_frames = 2;
+    }
+
+    fn jump_to_bookmark(&mut self, page_1based: u32) {
+        if self.total_pages == 0 {
+            return;
+        }
+        let page = (page_1based as usize).saturating_sub(1);
+        self.jump_to_page(page);
     }
 
     fn apply_page_input(&mut self) {
@@ -727,9 +723,8 @@ impl ViewerState {
         }
     }
 
-    fn empty_state_ui(&mut self, ui: &mut egui::Ui, height: f32, recent_files: &[PathBuf]) -> ViewerAction {
+    fn empty_state_ui(&mut self, ui: &mut egui::Ui, height: f32) {
         let t = theme::tokens(ui.ctx());
-        let mut action = ViewerAction::None;
         Frame::new()
             .fill(t.surface)
             .stroke(t.hairline())
@@ -740,7 +735,7 @@ impl ViewerState {
                 ui.set_width(ui.available_width());
                 ui.set_min_height(height.max(280.0));
                 ui.vertical_centered(|ui| {
-                    ui.add_space(SP_16);
+                    ui.add_space(SP_24);
                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
                     ui.painter().rect_filled(
                         ir,
@@ -749,49 +744,18 @@ impl ViewerState {
                     );
                     icons::paint_ui_icon(ui.painter(), ir.shrink(12.0), UiIcon::Eye, t.accent);
                     ui.add_space(SP_12);
-                    ui.label(theme::type_section_title("Open a PDF to read", t));
+                    ui.label(theme::type_section_title("No active PDF", t));
                     ui.add_space(SP_4);
                     ui.label(theme::type_caption(
-                        "Continuous scrolling, zoom, rotation, and night reading. Files stay on your device.",
-                        t,
-                    ));
-                    ui.add_space(SP_16);
-                    if ui_kit::primary_button(ui, "Open PDF", true, false).clicked() {
-                        action = ViewerAction::OpenFile;
-                    }
-                    ui.add_space(SP_8);
-                    ui.label(theme::type_muted(
-                        "You can also drag and drop a PDF anywhere in this window.",
+                        "Choose a PDF from Home or another PDF tool, then come back to View PDF. The viewer follows the active document.",
                         t,
                     ));
                 });
-                let existing: Vec<&PathBuf> = recent_files.iter().filter(|p| p.is_file()).take(6).collect();
-                if !existing.is_empty() {
-                    ui.add_space(SP_24);
-                    ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
-                        ui.label(theme::type_caption("Recent PDFs", t));
-                        ui.add_space(SP_4);
-                        for p in existing {
-                            let name = p
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("document.pdf");
-                            if ui_kit::ghost_button(ui, name, false, true)
-                                .on_hover_text(p.display().to_string())
-                                .clicked()
-                            {
-                                action = ViewerAction::OpenPath(p.clone());
-                            }
-                        }
-                    });
-                }
             });
-        action
     }
 
-    fn error_state_ui(&mut self, ui: &mut egui::Ui, height: f32) -> ViewerAction {
+    fn error_state_ui(&mut self, ui: &mut egui::Ui, height: f32) {
         let t = theme::tokens(ui.ctx());
-        let mut action = ViewerAction::None;
         let fname = self
             .path
             .as_ref()
@@ -828,19 +792,13 @@ impl ViewerState {
                     ui.add_space(SP_8);
                     ui.label(theme::type_body_secondary(message, t));
                     ui.add_space(SP_16);
-                    ui.horizontal(|ui| {
-                        if ui_kit::primary_button(ui, "Open another PDF", true, false).clicked() {
-                            action = ViewerAction::OpenFile;
-                        }
+                    if ui_kit::secondary_button(ui, "Retry", true).clicked() {
                         if let Some(path) = self.path.clone() {
-                            if ui_kit::secondary_button(ui, "Retry", true).clicked() {
-                                action = ViewerAction::OpenPath(path);
-                            }
+                            self.open(path);
                         }
-                    });
+                    }
                 });
             });
-        action
     }
 
     fn loading_ui(&mut self, ui: &mut egui::Ui, height: f32) {
@@ -872,14 +830,11 @@ impl ViewerState {
             });
     }
 
-    fn toolbar_ui(&mut self, ui: &mut egui::Ui) -> bool {
+    fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
-        let mut open_clicked = false;
         let total = self.total_pages;
-        let theme_idx = self.theme.index();
         let zoom_mode = self.zoom_mode;
         let scale_pct = (self.last_scale * 100.0).round().max(1.0);
-        let has_doc = self.path.is_some() && !self.loading && total > 0;
 
         Frame::new()
             .fill(t.surface)
@@ -893,102 +848,204 @@ impl ViewerState {
                     ui.spacing_mut().item_spacing.x = SP_8;
                     ui.spacing_mut().item_spacing.y = SP_4;
 
-                    if ui_kit::secondary_button_with_icon(ui, Some(UiIcon::Folder), "Open", true, false).clicked() {
-                        open_clicked = true;
+                    let can_prev = self.current_page > 0;
+                    if ui_kit::secondary_button(ui, "Prev", can_prev).clicked() {
+                        self.jump_to_page(self.current_page.saturating_sub(1));
+                    }
+                    let page_resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.page_input)
+                            .desired_width(44.0)
+                            .font(theme::font_body()),
+                    );
+                    if page_resp.lost_focus() {
+                        self.apply_page_input();
+                    }
+                    self.page_input_has_focus = page_resp.has_focus();
+                    ui.label(theme::type_caption(format!("/ {total}"), t));
+                    let can_next = self.current_page + 1 < total;
+                    if ui_kit::secondary_button(ui, "Next", can_next).clicked() {
+                        self.jump_to_page((self.current_page + 1).min(total.saturating_sub(1)));
                     }
 
-                    if has_doc {
-                        let can_prev = self.current_page > 0;
-                        if ui_kit::secondary_button(ui, "Prev", can_prev).clicked() {
-                            self.jump_to_page(self.current_page.saturating_sub(1));
-                        }
-                        let page_resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.page_input)
-                                .desired_width(44.0)
-                                .font(theme::font_body()),
-                        );
-                        if page_resp.lost_focus() {
-                            self.apply_page_input();
-                        }
-                        self.page_input_has_focus = page_resp.has_focus();
-                        ui.label(theme::type_caption(format!("/ {total}"), t));
-                        let can_next = self.current_page + 1 < total;
-                        if ui_kit::secondary_button(ui, "Next", can_next).clicked() {
-                            self.jump_to_page((self.current_page + 1).min(total.saturating_sub(1)));
-                        }
+                    ui.separator();
 
-                        ui.separator();
+                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom out (-)", |p, r, c| {
+                        icons::paint_ui_icon(p, r, UiIcon::ZoomOut, c);
+                    })
+                    .clicked()
+                    {
+                        self.zoom_by(1.0 / ZOOM_STEP);
+                    }
+                    ui.label(theme::type_caption(format!("{:.0}%", scale_pct), t));
+                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom in (+)", |p, r, c| {
+                        icons::paint_ui_icon(p, r, UiIcon::ZoomIn, c);
+                    })
+                    .clicked()
+                    {
+                        self.zoom_by(ZOOM_STEP);
+                    }
+                    if ui_kit::ghost_button(ui, "Fit width", zoom_mode == ZoomMode::FitWidth, true).clicked() {
+                        self.zoom_mode = ZoomMode::FitWidth;
+                    }
+                    if ui_kit::ghost_button(ui, "Fit page", zoom_mode == ZoomMode::FitPage, true).clicked() {
+                        self.zoom_mode = ZoomMode::FitPage;
+                    }
 
-                        if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom out (-)", |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::ZoomOut, c);
-                        })
+                    ui.separator();
+
+                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view left", |p, r, c| {
+                        icons::paint_ui_icon(p, r, UiIcon::RotateLeft, c);
+                    })
+                    .clicked()
+                    {
+                        self.rotate_by(-90);
+                    }
+                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view right", |p, r, c| {
+                        icons::paint_ui_icon(p, r, UiIcon::RotateRight, c);
+                    })
+                    .clicked()
+                    {
+                        self.rotate_by(90);
+                    }
+
+                    ui.separator();
+
+                    if ui_kit::ghost_button(ui, "Contents", self.sidebar_open, true)
+                        .on_hover_text("Toggle table of contents and page thumbnails")
                         .clicked()
-                        {
-                            self.zoom_by(1.0 / ZOOM_STEP);
-                        }
-                        ui.label(theme::type_caption(format!("{:.0}%", scale_pct), t));
-                        if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom in (+)", |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::ZoomIn, c);
-                        })
+                    {
+                        self.sidebar_open = !self.sidebar_open;
+                    }
+                    let fullscreen_label = if self.fullscreen { "Exit full screen" } else { "Full screen" };
+                    if ui_kit::ghost_button(ui, fullscreen_label, false, true)
+                        .on_hover_text("F11: toggle full screen")
                         .clicked()
-                        {
-                            self.zoom_by(ZOOM_STEP);
-                        }
-                        if ui_kit::ghost_button(ui, "Fit width", zoom_mode == ZoomMode::FitWidth, true).clicked() {
-                            self.zoom_mode = ZoomMode::FitWidth;
-                        }
-                        if ui_kit::ghost_button(ui, "Fit page", zoom_mode == ZoomMode::FitPage, true).clicked() {
-                            self.zoom_mode = ZoomMode::FitPage;
-                        }
-
-                        ui.separator();
-
-                        if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view left", |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::RotateLeft, c);
-                        })
-                        .clicked()
-                        {
-                            self.rotate_by(-90);
-                        }
-                        if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view right", |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::RotateRight, c);
-                        })
-                        .clicked()
-                        {
-                            self.rotate_by(90);
-                        }
-
-                        ui.separator();
-
-                        let mut idx = theme_idx;
-                        if ui_kit::segmented(ui, "viewer_reading_theme", &["Normal", "Dark", "Sepia"], &mut idx) {
-                            self.theme = ViewerTheme::from_index(idx);
-                        }
-
-                        ui.separator();
-
-                        if ui_kit::ghost_button(ui, "Pages", self.sidebar_open, true)
-                            .on_hover_text("Toggle page thumbnails")
-                            .clicked()
-                        {
-                            self.sidebar_open = !self.sidebar_open;
-                        }
-                        let fullscreen_label = if self.fullscreen { "Exit full screen" } else { "Full screen" };
-                        if ui_kit::ghost_button(ui, fullscreen_label, false, true)
-                            .on_hover_text("F11: toggle full screen")
-                            .clicked()
-                        {
-                            self.toggle_fullscreen(ui.ctx());
-                        }
+                    {
+                        self.toggle_fullscreen(ui.ctx());
                     }
                 });
             });
-        open_clicked
+    }
+
+    fn render_toc_tree(
+        ui: &mut egui::Ui,
+        bookmarks: &[Bookmark],
+        current_page: usize,
+        total_pages: usize,
+        t: &theme::Tokens,
+        depth: usize,
+        parent_path: &[usize],
+        expanded: &mut HashSet<Vec<usize>>,
+        clicked_page: &mut Option<u32>,
+    ) {
+        let indent = (depth as f32) * 14.0;
+        let row_w = ui.available_width();
+        for (idx, bm) in bookmarks.iter().enumerate() {
+            let mut full_path = parent_path.to_vec();
+            full_path.push(idx);
+            let is_expanded = expanded.contains(&full_path);
+            let has_children = !bm.children.is_empty();
+            let target = (bm.page as usize).saturating_sub(1);
+            let is_current = total_pages > 0 && target == current_page;
+
+            ui.horizontal(|ui| {
+                if indent > 0.0 {
+                    ui.add_space(indent);
+                }
+                if has_children {
+                    let icon = if is_expanded { UiIcon::ChevronDown } else { UiIcon::ChevronRight };
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                    if ui.clip_rect().intersects(rect) {
+                        let color = if resp.hovered() { t.accent } else { t.text_secondary };
+                        icons::paint_ui_icon(ui.painter(), rect.shrink(4.0), icon, color);
+                    }
+                    if resp.clicked() {
+                        if is_expanded {
+                            expanded.remove(&full_path);
+                        } else {
+                            expanded.insert(full_path.clone());
+                        }
+                    }
+                } else {
+                    ui.add_space(18.0);
+                }
+                let (rect, resp) = ui.allocate_exact_size(
+                    Vec2::new(row_w - indent - 24.0, 28.0),
+                    Sense::click(),
+                );
+                if ui.clip_rect().expand(80.0).intersects(rect) {
+                    let fill = if is_current {
+                        t.accent_soft
+                    } else if resp.hovered() {
+                        t.surface_hover
+                    } else {
+                        t.surface_subtle
+                    };
+                    let stroke = if is_current {
+                        Stroke::new(1.0_f32, t.accent_border)
+                    } else {
+                        t.hairline()
+                    };
+                    let card = rect.shrink(1.0);
+                    ui.painter().rect(
+                        card,
+                        CornerRadius::same(4),
+                        fill,
+                        stroke,
+                        StrokeKind::Middle,
+                    );
+                    let left = card.left() + 8.0;
+                    let right = card.right() - 8.0;
+                    let page_w = 24.0;
+                    let title_w = (right - left - page_w - 6.0).max(24.0);
+                    let shown = ui_kit::ellipsize_px(
+                        ui,
+                        &bm.title,
+                        &theme::font_caption(),
+                        title_w,
+                    );
+                    let fg = if is_current { t.text_primary } else { t.text_secondary };
+                    ui.painter().text(
+                        Pos2::new(left, card.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        shown,
+                        theme::font_caption(),
+                        fg,
+                    );
+                    ui.painter().text(
+                        Pos2::new(right, card.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        format!("{}", bm.page),
+                        theme::font_micro(),
+                        if is_current { t.accent } else { t.text_muted },
+                    );
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    *clicked_page = Some(bm.page);
+                }
+            });
+
+            // Recursively render children if expanded
+            if has_children && is_expanded {
+                Self::render_toc_tree(
+                    ui,
+                    &bm.children,
+                    current_page,
+                    total_pages,
+                    t,
+                    depth + 1,
+                    &full_path,
+                    expanded,
+                    clicked_page,
+                );
+            }
+        }
     }
 
     fn sidebar_ui(&mut self, ui: &mut egui::Ui, width: f32, height: f32) {
         let t = theme::tokens(ui.ctx());
         let sizes = self.page_sizes.clone();
+        let bookmarks = self.bookmarks.clone();
         let rotation = self.rotation;
         let generation = self.generation;
         let total = sizes.len();
@@ -998,111 +1055,185 @@ impl ViewerState {
             .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
             .inner_margin(Margin::same(SP_8 as i8))
             .show(ui, |ui| {
-                ui.set_width((width - 16.0).max(90.0));
+                ui.set_width((width - 16.0).max(120.0));
                 ui.set_min_height((height - 16.0).max(120.0));
                 ui.set_max_height((height - 16.0).max(120.0));
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(theme::type_caption("Pages", t));
+                        let heading = match self.sidebar_tab {
+                            SidebarTab::Toc => "Contents",
+                            SidebarTab::Thumbnails => "Pages",
+                        };
+                        ui.label(theme::type_caption(heading, t));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(theme::type_muted(format!("{total}"), t));
+                            let count = match self.sidebar_tab {
+                                SidebarTab::Toc => bookmarks.len(),
+                                SidebarTab::Thumbnails => total,
+                            };
+                            ui.label(theme::type_muted(format!("{count}"), t));
                         });
                     });
                     ui.add_space(SP_4);
-                    let list_h = (height - 44.0).max(100.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("viewer_sidebar_scroll", self.generation))
-                        .max_height(list_h)
-                        .auto_shrink([false, false])
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = SP_4;
-                            for (page, &size) in sizes.iter().enumerate() {
-                                let (card_rect, resp) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), THUMB_ROW_H),
-                                    Sense::click(),
-                                );
-                                let visible = ui.clip_rect().expand(80.0).intersects(card_rect);
-                                let is_current = page == self.current_page;
-                                if visible {
-                                    let fill = if is_current {
-                                        t.accent_soft
-                                    } else if resp.hovered() {
-                                        t.surface_hover
-                                    } else {
-                                        t.surface_subtle
-                                    };
-                                    let stroke = if is_current {
-                                        Stroke::new(1.0_f32, t.accent_border)
-                                    } else {
-                                        t.hairline()
-                                    };
-                                    ui.painter().rect(
-                                        card_rect.shrink(2.0),
-                                        CornerRadius::same(6),
-                                        fill,
-                                        stroke,
-                                        StrokeKind::Middle,
-                                    );
-                                    ui.painter().text(
-                                        Pos2::new(card_rect.center().x, card_rect.top() + 13.0),
-                                        egui::Align2::CENTER_CENTER,
-                                        format!("{}", page + 1),
-                                        theme::font_micro(),
-                                        if is_current { t.accent } else { t.text_secondary },
-                                    );
-                                    let (bw, bh) = rotated_dims(size, rotation);
-                                    let aspect = if bw > 0.0 { bh / bw } else { 1.414 };
-                                    let mut tw = THUMB_DISPLAY_W;
-                                    let mut th = tw * aspect;
-                                    if th > THUMB_DISPLAY_H {
-                                        th = THUMB_DISPLAY_H;
-                                        tw = th / aspect.max(0.01);
-                                    }
-                                    let thumb_rect = Rect::from_center_size(
-                                        Pos2::new(card_rect.center().x, card_rect.top() + 26.0 + THUMB_DISPLAY_H * 0.5),
-                                        Vec2::new(tw.max(12.0), th.max(12.0)),
-                                    );
 
-                                    let key = ThumbKey {
-                                        generation,
-                                        page,
-                                        rotation,
-                                    };
-                                    if !self.thumbs.contains_key(&key)
-                                        && !self.thumb_pending.contains(&key)
-                                        && !self.thumb_failed.contains(&key)
-                                    {
-                                        self.request_thumb(page);
-                                    }
-                                    ui.painter().rect_filled(
-                                        thumb_rect,
-                                        CornerRadius::same(2),
-                                        t.surface_elevated,
-                                    );
-                                    if let Some(tex) = self.thumbs.get(&key) {
-                                        let tex_id = tex.id();
-                                        ui.painter().image(
-                                            tex_id,
-                                            thumb_rect,
-                                            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                                            Color32::WHITE,
+                    let mut tab_idx = match self.sidebar_tab {
+                        SidebarTab::Toc => 0,
+                        SidebarTab::Thumbnails => 1,
+                    };
+                    if ui_kit::segmented(
+                        ui,
+                        "viewer_sidebar_tabs",
+                        &["TOC", "Thumbnails"],
+                        &mut tab_idx,
+                    ) {
+                        self.sidebar_tab = if tab_idx == 0 {
+                            SidebarTab::Toc
+                        } else {
+                            SidebarTab::Thumbnails
+                        };
+                    }
+                    ui.add_space(SP_8);
+
+                    let list_h = (height - 86.0).max(100.0);
+                    match self.sidebar_tab {
+                        SidebarTab::Toc => {
+                            if bookmarks.is_empty() {
+                                ui.label(theme::type_muted(
+                                    "No table of contents in this PDF.",
+                                    t,
+                                ));
+                            } else {
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("viewer_toc_scroll", generation))
+                                    .max_height(list_h)
+                                    .auto_shrink([false, false])
+                                    .scroll_bar_visibility(
+                                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                                    )
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = SP_4;
+                                        let mut clicked_page = None;
+                                        Self::render_toc_tree(
+                                            ui,
+                                            &bookmarks,
+                                            self.current_page,
+                                            self.total_pages,
+                                            &t,
+                                            0,
+                                            &[],
+                                            &mut self.sidebar_toc_expanded,
+                                            &mut clicked_page,
                                         );
-                                    } else if self.thumb_failed.contains(&key) {
-                                        ui.painter().text(
-                                            thumb_rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "No preview",
-                                            theme::font_micro(),
-                                            t.text_muted,
-                                        );
-                                    }
-                                }
-                                if resp.clicked() {
-                                    self.jump_to_page(page);
-                                }
+                                        if let Some(page) = clicked_page {
+                                            self.jump_to_bookmark(page);
+                                        }
+                                    });
                             }
-                        });
+                        }
+                        SidebarTab::Thumbnails => {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("viewer_sidebar_scroll", self.generation))
+                                .max_height(list_h)
+                                .auto_shrink([false, false])
+                                .scroll_bar_visibility(
+                                    egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                                )
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = SP_4;
+                                    for (page, &size) in sizes.iter().enumerate() {
+                                        let (card_rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), THUMB_ROW_H),
+                                            Sense::click(),
+                                        );
+                                        let visible =
+                                            ui.clip_rect().expand(80.0).intersects(card_rect);
+                                        let is_current = page == self.current_page;
+                                        if visible {
+                                            let fill = if is_current {
+                                                t.accent_soft
+                                            } else if resp.hovered() {
+                                                t.surface_hover
+                                            } else {
+                                                t.surface_subtle
+                                            };
+                                            let stroke = if is_current {
+                                                Stroke::new(1.0_f32, t.accent_border)
+                                            } else {
+                                                t.hairline()
+                                            };
+                                            ui.painter().rect(
+                                                card_rect.shrink(2.0),
+                                                CornerRadius::same(6),
+                                                fill,
+                                                stroke,
+                                                StrokeKind::Middle,
+                                            );
+                                            ui.painter().text(
+                                                Pos2::new(card_rect.center().x, card_rect.top() + 13.0),
+                                                egui::Align2::CENTER_CENTER,
+                                                format!("{}", page + 1),
+                                                theme::font_micro(),
+                                                if is_current { t.accent } else { t.text_secondary },
+                                            );
+                                            let (bw, bh) = rotated_dims(size, rotation);
+                                            let aspect = if bw > 0.0 { bh / bw } else { 1.414 };
+                                            let mut tw = THUMB_DISPLAY_W;
+                                            let mut th = tw * aspect;
+                                            if th > THUMB_DISPLAY_H {
+                                                th = THUMB_DISPLAY_H;
+                                                tw = th / aspect.max(0.01);
+                                            }
+                                            let thumb_rect = Rect::from_center_size(
+                                                Pos2::new(
+                                                    card_rect.center().x,
+                                                    card_rect.top() + 26.0 + THUMB_DISPLAY_H * 0.5,
+                                                ),
+                                                Vec2::new(tw.max(12.0), th.max(12.0)),
+                                            );
+
+                                            let key = ThumbKey {
+                                                generation,
+                                                page,
+                                                rotation,
+                                            };
+                                            if !self.thumbs.contains_key(&key)
+                                                && !self.thumb_pending.contains(&key)
+                                                && !self.thumb_failed.contains(&key)
+                                            {
+                                                self.request_thumb(page);
+                                            }
+                                            ui.painter().rect_filled(
+                                                thumb_rect,
+                                                CornerRadius::same(2),
+                                                t.surface_elevated,
+                                            );
+                                            if let Some(tex) = self.thumbs.get(&key) {
+                                                let tex_id = tex.id();
+                                                ui.painter().image(
+                                                    tex_id,
+                                                    thumb_rect,
+                                                    Rect::from_min_max(
+                                                        Pos2::new(0.0, 0.0),
+                                                        Pos2::new(1.0, 1.0),
+                                                    ),
+                                                    Color32::WHITE,
+                                                );
+                                            } else if self.thumb_failed.contains(&key) {
+                                                ui.painter().text(
+                                                    thumb_rect.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    "No preview",
+                                                    theme::font_micro(),
+                                                    t.text_muted,
+                                                );
+                                            }
+                                        }
+                                        if resp.clicked() {
+                                            self.jump_to_page(page);
+                                        }
+                                    }
+                                });
+                        }
+                    }
                 });
             });
     }
@@ -1120,7 +1251,10 @@ impl ViewerState {
         let content_w = (width - scroll_allowance).max(160.0);
         let available_w = (content_w - pad * 2.0).max(80.0);
         let available_h = (height - pad * 2.0 - label_h).max(80.0);
-        let scale = self.compute_scale(available_w, available_h);
+        // For fit-width, use the full content width (without side padding) so pages
+        // fill the viewport edge-to-edge.
+        let fit_width_avail = content_w;
+        let scale = self.compute_scale(fit_width_avail, available_h);
         self.last_scale = scale;
 
         let jump_target = self.scroll_to_page.take();
@@ -1178,7 +1312,6 @@ impl ViewerState {
                             page,
                             width_px: render_w,
                             rotation,
-                            theme: self.theme,
                         };
                         if !self.cache.contains_key(&key)
                             && !self.pending.contains(&key)
@@ -1262,12 +1395,7 @@ impl ViewerState {
         }
     }
 
-    pub fn ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        recent_files: &[PathBuf],
-        allow_shortcuts: bool,
-    ) -> ViewerAction {
+    pub fn ui(&mut self, ui: &mut egui::Ui, allow_shortcuts: bool) {
         self.poll(ui.ctx());
         self.handle_shortcuts(ui.ctx(), allow_shortcuts);
         let t = theme::tokens(ui.ctx());
@@ -1277,7 +1405,7 @@ impl ViewerState {
                 ui,
                 IconKind::View,
                 "View PDF",
-                "Read PDFs with continuous scrolling, zoom, rotation, and a page thumbnail rail.",
+                "Read the active PDF with continuous scrolling, zoom, rotation, and table of contents.",
             );
             ui.add_space(SP_12);
         }
@@ -1285,19 +1413,19 @@ impl ViewerState {
         let viewer_h = ui.available_height().max(240.0);
 
         if self.path.is_none() {
-            return self.empty_state_ui(ui, viewer_h, recent_files);
+            self.empty_state_ui(ui, viewer_h);
+            return;
         }
         if self.loading {
             self.loading_ui(ui, viewer_h);
-            return ViewerAction::None;
+            return;
         }
         if self.page_sizes.is_empty() || self.error.is_some() {
-            return self.error_state_ui(ui, viewer_h);
+            self.error_state_ui(ui, viewer_h);
+            return;
         }
 
-        if self.toolbar_ui(ui) {
-            return ViewerAction::OpenFile;
-        }
+        self.toolbar_ui(ui);
         ui.add_space(SP_8);
 
         let fname = self
@@ -1325,7 +1453,7 @@ impl ViewerState {
         // scroll stays inside the viewer without an outer scroll competing.
         let pages_h = (ui.available_height() - 4.0).max(180.0);
         let outer_w = ui.available_width();
-        let sidebar_w = if self.sidebar_open { 154.0_f32 } else { 0.0 };
+        let sidebar_w = if self.sidebar_open { 190.0_f32 } else { 0.0 };
         let gap = if self.sidebar_open { SP_12 } else { 0.0 };
         let main_w = (outer_w - sidebar_w - gap).max(240.0);
 
@@ -1348,8 +1476,6 @@ impl ViewerState {
                 },
             );
         });
-
-        ViewerAction::None
     }
 }
 
@@ -1380,15 +1506,37 @@ mod tests {
     }
 
     #[test]
-    fn dark_theme_inverts_white_paper_and_black_ink() {
-        let mut rp = RenderedPage {
-            width: 2,
-            height: 1,
-            rgba: vec![255, 255, 255, 255, 0, 0, 0, 255],
-        };
-        apply_theme(&mut rp, ViewerTheme::Dark);
-        assert!(rp.rgba[0] < 60);
-        assert!(rp.rgba[4] > 190);
+    fn bookmarks_are_stored_and_jump_clamps_to_document_pages() {
+        let mut state = ViewerState::default();
+        state.page_sizes = vec![(595.0, 842.0); 3];
+        state.total_pages = 3;
+        let bookmarks = vec![
+            Bookmark::new("Cover".to_string(), 1),
+            Bookmark::new("Chapter 1".to_string(), 2),
+            Bookmark::new("Past end".to_string(), 99),
+        ];
+        state.set_bookmarks(bookmarks.clone());
+        assert_eq!(state.bookmarks, bookmarks);
+
+        state.jump_to_bookmark(2);
+        assert_eq!(state.current_page, 1);
+        state.jump_to_bookmark(99);
+        assert_eq!(state.current_page, 2);
+        state.jump_to_bookmark(0);
+        assert_eq!(state.current_page, 0);
+    }
+
+    #[test]
+    fn clear_resets_active_document_and_bookmarks() {
+        let mut state = ViewerState::default();
+        state.path = Some(PathBuf::from("sample.pdf"));
+        state.page_sizes = vec![(595.0, 842.0)];
+        state.total_pages = 1;
+        state.set_bookmarks(vec![Bookmark::new("Intro".to_string(), 1)]);
+        state.clear();
+        assert!(state.path().is_none());
+        assert!(state.bookmarks.is_empty());
+        assert_eq!(state.total_pages, 0);
     }
 
     #[test]
@@ -1523,7 +1671,6 @@ mod tests {
             page: 0,
             width_px: render_w,
             rotation: 0,
-            theme: state.theme,
         };
         let deadline = Instant::now() + Duration::from_secs(30);
         while !state.cache.contains_key(&key)
@@ -1540,14 +1687,12 @@ mod tests {
         );
         let failed_before = state.failed.len();
         state.rotation = 90;
-        state.theme = ViewerTheme::Sepia;
         state.request_page(0, render_w);
         let rotated_key = PageKey {
             generation: state.generation,
             page: 0,
             width_px: render_w,
             rotation: 90,
-            theme: ViewerTheme::Sepia,
         };
         let deadline = Instant::now() + Duration::from_secs(30);
         while !state.cache.contains_key(&rotated_key)
@@ -1559,7 +1704,7 @@ mod tests {
         }
         assert!(
             state.cache.contains_key(&rotated_key),
-            "rotated themed page render should populate cache"
+            "rotated page render should populate cache"
         );
         drop(state);
         let _ = std::fs::remove_file(&path);
