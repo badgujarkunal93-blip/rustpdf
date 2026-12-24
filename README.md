@@ -20,7 +20,7 @@ Open a PDF, drag pages into order, then compress the result for email. RustPDF p
 | [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Setup-x64.exe) | Start Menu shortcuts and optional PDF integration |
 | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-windows-x64-portable.zip) | A folder with the app, documentation and licenses |
 | [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Standalone-x64.exe) | Running the app directly without installing |
-| [Linux archive](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | Ubuntu 24.04 x64. Install `poppler-utils`, extract the archive and run `./rustpdf`. |
+| [Linux archive](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | Ubuntu 24.04 x64. Install `poppler-utils` and `libxkbcommon-x11-0`, extract the archive and run `./rustpdf`. |
 
 The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
 
@@ -115,7 +115,7 @@ For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and 
 
 </details>
 
-**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. Install Poppler's `pdftoppm` for offline previews, the PDF viewer and PNG/JPEG export (`sudo apt install poppler-utils` on Ubuntu or Debian). Windows uses its built-in renderer and needs no additional packages.
+**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. Install Poppler's `pdftoppm` for offline previews, the PDF viewer and PNG/JPEG export and the X11 keyboard library for desktop startup. On Ubuntu or Debian, run `sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1`. Windows uses its built-in renderer and needs no additional packages.
 
 ## Contributing
 
