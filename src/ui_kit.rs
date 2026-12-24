@@ -2283,8 +2283,7 @@ pub fn draw_mini_gear(painter: &Painter, r: Rect, color: Color32) {
     icons::paint_ui_icon(painter, r, UiIcon::Settings, color);
 }
 
-pub fn paint_pdf_page(painter: &egui::Painter, img_rect: Rect, tex: &egui::TextureHandle, rotation_deg: i32) {
-    let tex_size = tex.size_vec2();
+pub fn pdf_page_rect(img_rect: Rect, tex_size: Vec2, rotation_deg: i32) -> Rect {
     let rot = rotation_deg.rem_euclid(360);
     let swapped = rot == 90 || rot == 270;
     let aspect = if tex_size.x > 0.0 && tex_size.y > 0.0 {
@@ -2296,7 +2295,17 @@ pub fn paint_pdf_page(painter: &egui::Painter, img_rect: Rect, tex: &egui::Textu
     } else {
         0.75
     };
-    let draw_rect = fit_rect_centered(img_rect, aspect);
+    fit_rect_centered(img_rect, aspect)
+}
+
+pub fn paint_pdf_page(
+    painter: &egui::Painter,
+    img_rect: Rect,
+    tex: &egui::TextureHandle,
+    rotation_deg: i32,
+) {
+    let rot = rotation_deg.rem_euclid(360);
+    let draw_rect = pdf_page_rect(img_rect, tex.size_vec2(), rot);
     let mut mesh = egui::Mesh::with_texture(tex.id());
     let uvs = match rot {
         90 => [

@@ -1322,7 +1322,8 @@ impl RustPdfApp {
         match tool {
             Tool::Organize => {
                 if let Some(path) = self.single_pdf.clone() {
-                    self.pending_overwrite = Some((DialogTarget::SaveOriginal(self.active_doc_request_id), path));
+                    self.pending_overwrite =
+                        Some((DialogTarget::SaveOriginal(self.active_doc_request_id), path));
                 }
             }
             Tool::Merge => self.save_pdf_dialog(DialogTarget::SaveMerge, "merged.pdf"),
@@ -1709,8 +1710,14 @@ impl RustPdfApp {
                     self.lazy_preview_order.push_back(key);
                     // Zoomed pages are much larger than thumbnails. Bound their combined
                     // texture memory separately so browsing a long PDF stays affordable.
-                    let mut bytes: usize = self.lazy_preview_cache.values().map(|tex| tex.byte_size()).sum();
-                    while self.lazy_preview_order.len() > LAZY_CACHE_LIMIT || (bytes > 192 * 1024 * 1024 && self.lazy_preview_order.len() > 1) {
+                    let mut bytes: usize = self
+                        .lazy_preview_cache
+                        .values()
+                        .map(|tex| tex.byte_size())
+                        .sum();
+                    while self.lazy_preview_order.len() > LAZY_CACHE_LIMIT
+                        || (bytes > 192 * 1024 * 1024 && self.lazy_preview_order.len() > 1)
+                    {
                         if let Some(old_key) = self.lazy_preview_order.pop_front() {
                             if let Some(tex) = self.lazy_preview_cache.remove(&old_key) {
                                 bytes = bytes.saturating_sub(tex.byte_size());
@@ -1918,9 +1925,12 @@ impl RustPdfApp {
     fn handle_dialog_result(&mut self, res: DialogResult) {
         if let DialogResult::File(ref target, Some(ref p)) = res {
             if matches!(target, DialogTarget::SaveOrganize(_))
-                && self.single_pdf.as_ref().is_some_and(|input| Self::paths_match(input, &Self::ensure_pdf_extension(p.clone())))
+                && self.single_pdf.as_ref().is_some_and(|input| {
+                    Self::paths_match(input, &Self::ensure_pdf_extension(p.clone()))
+                })
             {
-                self.status = StatusMessage::Error("Choose a different filename to save a copy.".into());
+                self.status =
+                    StatusMessage::Error("Choose a different filename to save a copy.".into());
                 return;
             }
             if self.config.ask_before_overwrite
@@ -2111,11 +2121,20 @@ impl RustPdfApp {
                     });
                 }
             }
-            DialogResult::File(target @ (DialogTarget::SaveOrganize(_) | DialogTarget::SaveOriginal(_)), Some(raw_out)) => {
+            DialogResult::File(
+                target @ (DialogTarget::SaveOrganize(_) | DialogTarget::SaveOriginal(_)),
+                Some(raw_out),
+            ) => {
                 if let Some(input) = self.single_pdf.clone() {
                     let out = match target {
-                        DialogTarget::SaveOriginal(id) if id == self.active_doc_request_id && input == raw_out => input.clone(),
-                        DialogTarget::SaveOrganize(id) if id == self.active_doc_request_id => Self::ensure_pdf_extension(raw_out),
+                        DialogTarget::SaveOriginal(id)
+                            if id == self.active_doc_request_id && input == raw_out =>
+                        {
+                            input.clone()
+                        }
+                        DialogTarget::SaveOrganize(id) if id == self.active_doc_request_id => {
+                            Self::ensure_pdf_extension(raw_out)
+                        }
                         _ => return,
                     };
                     let ops = self.organize_pages.clone();
@@ -4650,6 +4669,17 @@ impl RustPdfApp {
                             mesh.add_triangle(0, 1, 2);
                             mesh.add_triangle(0, 2, 3);
                             ui.painter().add(egui::Shape::mesh(mesh));
+                        } else if let Some(err) =
+                            self.lazy_errors
+                                .get(&(self.active_doc_request_id, tex_idx, bucket_px))
+                        {
+                            ui.scope_builder(
+                                egui::UiBuilder::new().max_rect(page_rect.shrink(8.0)),
+                                |ui| {
+                                    ui.set_clip_rect(ui.clip_rect().intersect(page_rect));
+                                    ui.label(egui::RichText::new(err).color(Color32::BLACK));
+                                },
+                            );
                         } else {
                             // Calm skeleton placeholder while page renders lazily
                             ui.painter()
@@ -5923,11 +5953,18 @@ impl RustPdfApp {
         };
         let index = page.original_page as usize - 1;
         let zoom_id = ui.id().with("organize_zoom");
-        let mut zoom = ui.data(|data| data.get_temp::<bool>(zoom_id)).unwrap_or(false);
+        let mut zoom = ui
+            .data(|data| data.get_temp::<bool>(zoom_id))
+            .unwrap_or(false);
         ui.horizontal(|ui| {
-            ui.label(theme::type_card_title(format!("Page {} of {count}", self.preview_page_idx + 1), t));
+            ui.label(theme::type_card_title(
+                format!("Page {} of {count}", self.preview_page_idx + 1),
+                t,
+            ));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui_kit::secondary_button(ui, if zoom { "Fit page" } else { "Zoom in" }, true).clicked() {
+                if ui_kit::secondary_button(ui, if zoom { "Fit page" } else { "Zoom in" }, true)
+                    .clicked()
+                {
                     zoom = !zoom;
                     ui.data_mut(|data| data.insert_temp(zoom_id, zoom));
                 }
@@ -5937,22 +5974,33 @@ impl RustPdfApp {
         let resolution = self.current_preview_max_width() * if zoom { 2 } else { 1 };
         self.request_lazy_page(index, resolution);
         let (rect, _) = ui.allocate_exact_size(viewport, Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(10), t.surface_subtle);
-        let error = self.lazy_errors.get(&(self.active_doc_request_id, index, resolution));
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(10), t.surface_subtle);
+        let error = self
+            .lazy_errors
+            .get(&(self.active_doc_request_id, index, resolution));
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(8.0)), |ui| {
             if let Some(err) = error {
                 ui.label(err);
             } else if let Some(tex) = self.lazy_page_tex(index, resolution) {
-                let size = ui.available_size();
+                let bounds = ui.available_rect_before_wrap();
+                let fitted = ui_kit::pdf_page_rect(bounds, tex.size_vec2(), page.rotation_delta);
+                let size = if zoom {
+                    (fitted.size() * 2.0).max(bounds.size())
+                } else {
+                    bounds.size()
+                };
                 egui::ScrollArea::both()
                     .id_salt((self.active_doc_request_id, index, zoom))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let (canvas, _) = ui.allocate_exact_size(size * if zoom { 2.0 } else { 1.0 }, Sense::hover());
+                        let (canvas, _) = ui.allocate_exact_size(size, Sense::hover());
                         ui_kit::paint_pdf_page(ui.painter(), canvas, tex, page.rotation_delta);
                     });
             } else {
-                ui.centered_and_justified(|ui| { ui.spinner(); });
+                ui.centered_and_justified(|ui| {
+                    ui.spinner();
+                });
             }
         });
         ui.horizontal(|ui| {
@@ -5964,11 +6012,29 @@ impl RustPdfApp {
                 if let Err(err) = self.validate_for_save(Tool::Organize) {
                     self.status = StatusMessage::Error(err);
                 } else {
-                    self.save_pdf_dialog(DialogTarget::SaveOrganize(self.active_doc_request_id), "organized.pdf");
+                    self.save_pdf_dialog(
+                        DialogTarget::SaveOrganize(self.active_doc_request_id),
+                        "organized.pdf",
+                    );
                 }
             }
             if width > 430.0 {
-                ui.label(theme::type_caption(format!("Original page {}", page.original_page), t));
+                ui.label(theme::type_caption(
+                    format!("Original page {}", page.original_page),
+                    t,
+                ));
+            }
+            if width > 720.0 {
+                let removed = self.preview_total_pages.saturating_sub(count);
+                let rotated = self
+                    .organize_pages
+                    .iter()
+                    .filter(|p| p.rotation_delta.rem_euclid(360) != 0)
+                    .count();
+                ui.label(theme::type_caption(
+                    format!("{rotated} rotated · {removed} removed"),
+                    t,
+                ));
             }
         });
     }
@@ -6266,7 +6332,8 @@ impl RustPdfApp {
                                             let tex_idx =
                                                 pt.original_page.saturating_sub(1) as usize;
                                             let tex = self.lazy_page_tex(tex_idx, thumb_px);
-                                            let selected = self.organize_selected.contains(&i);
+                                            let selected = self.organize_selected.contains(&i)
+                                                || (self.organize_selected.is_empty() && self.preview_page_idx == i);
                                             let is_dragging = self.organize_drag_idx == Some(i);
 
                                             let out = ui_kit::thumbnail_tile(
@@ -6431,10 +6498,16 @@ impl RustPdfApp {
                         });
                         ui.add_space(SP_12);
                         if let Some(tex) = texture {
-                            let size = Vec2::new(ui.available_width(), (ui.ctx().screen_rect().height() * 0.7).min(720.0));
+                            let size = Vec2::new(
+                                ui.available_width(),
+                                (ui.ctx().screen_rect().height() * 0.7).min(720.0),
+                            );
                             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                             ui_kit::paint_pdf_page(ui.painter(), rect, tex, pt.rotation_delta);
-                        } else if let Some(err) = self.lazy_errors.get(&(self.active_doc_request_id, tex_idx, hi_w)) {
+                        } else if let Some(err) =
+                            self.lazy_errors
+                                .get(&(self.active_doc_request_id, tex_idx, hi_w))
+                        {
                             ui.label(err);
                         } else {
                             ui.label(theme::type_caption("Rendering high-resolution preview…", t));
@@ -9131,19 +9204,33 @@ fn recent_picker_and_organize_save_paths() {
     let mut app = RustPdfApp::default();
     app.config.recent_files = vec![input.clone()];
     app.config.ask_before_overwrite = false;
-    app.handle_dialog_result(DialogResult::File(DialogTarget::SinglePdf, Some(input.clone())));
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SinglePdf,
+        Some(input.clone()),
+    ));
     finish(&mut app);
     assert_eq!(app.active_tool, Tool::Organize);
     assert_eq!(app.organize_pages.len(), 3);
     assert_eq!(app.config.recent_files.len(), 1);
     app.organize_pages.swap(0, 2);
     let id = app.active_doc_request_id;
-    app.handle_dialog_result(DialogResult::File(DialogTarget::SaveOrganize(id), Some(input.clone())));
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveOrganize(id),
+        Some(input.clone()),
+    ));
     assert!(app.processing.is_none() && app.pending_overwrite.is_none());
-    app.handle_dialog_result(DialogResult::File(DialogTarget::SaveOrganize(id), Some(copy.clone())));
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveOrganize(id),
+        Some(copy.clone()),
+    ));
     finish(&mut app);
     assert!(std::fs::read(&input).unwrap() == original);
-    let first_page = |path: &Path| lopdf::Document::load(path).unwrap().extract_text(&[1]).unwrap();
+    let first_page = |path: &Path| {
+        lopdf::Document::load(path)
+            .unwrap()
+            .extract_text(&[1])
+            .unwrap()
+    };
     assert!(first_page(&copy).contains("Original 3"));
     app.trigger_active_tool_save();
     let (target, path) = app.pending_overwrite.take().unwrap();
