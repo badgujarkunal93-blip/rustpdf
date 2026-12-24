@@ -6,7 +6,7 @@
 <title>RustPDF — Offline PDF tools for Windows and Linux</title>
 <meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows and Linux x64.">
 <link rel="icon" href="images/rustpdf.png">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
@@ -17,7 +17,8 @@
 <h1>Your PDFs.<br><span>Your computer.</span></h1>
 <p>Reorder pages, merge files and shrink large documents with 30 free tools that run offline.</p>
 <a class="button" data-kind="installer" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Download for Windows</a>
-<a class="secondary" data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Portable ZIP ↓</a>
+<a class="secondary" data-kind="linux" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest/download/RustPDF-linux-x64.tar.gz">Download for Linux ↓</a>
+<div class="quick-links"><a href="#updates">What’s new in v0.2.0</a> · <a href="#linux-setup">Linux setup</a> · <a data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Windows portable ZIP ↓</a></div>
 </section>
 <section id="film" aria-label="RustPDF launch film">
 <video controls playsinline autoplay muted poster="images/launch.jpg" width="1920" height="1080" aria-label="Meet RustPDF in 45 seconds">
@@ -47,6 +48,16 @@
   });
 }
 </script>
+<section id="updates" aria-labelledby="update-title">
+<div class="eyebrow">What’s new in v0.2.0</div>
+<h2 id="update-title">See the page you’re moving.</h2>
+<div class="changes">
+<div><h3>Preview while you reorder</h3><p>Drag thumbnails beside a large page preview. Zoom in to compare similar pages, check rotations and keep track of the original page number.</p></div>
+<div><h3>Save or keep a copy</h3><p>Use <strong>Save</strong> (Ctrl+S) to confirm changes to the original, or <strong>Save as copy</strong> to keep it intact. The Home file picker now reopens recent PDFs in the organizer, including in the portable app.</p></div>
+<div><h3>View and export on Linux</h3><p>Read PDFs, browse thumbnails and export pages as PNG or JPEG with Poppler. Files stay on your computer. Windows continues to use its built-in renderer.</p></div>
+</div>
+<a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/v0.2.0">Full release notes ↗</a>
+</section>
 <section class="tour" aria-label="App screenshots">
 <div class="switch" hidden><button aria-pressed="true" data-shot="home">Home</button><button aria-pressed="false" data-shot="organize">Organize</button><button aria-pressed="false" data-shot="compress">Compress</button></div>
 <a id="full" href="images/home.png?v=2" target="_blank" rel="noopener"><img id="shot" src="images/home.png?v=2" alt="RustPDF home screen with quick actions and the tool library"></a>
@@ -61,8 +72,17 @@
 <a class="file" data-kind="installer" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Windows installer <small>Latest release ↗</small></a>
 <a class="file" data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Portable ZIP <small>Latest release ↗</small></a>
 <a class="file" data-kind="standalone" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Standalone EXE <small>Latest release ↗</small></a>
-<a class="file" data-kind="linux" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Linux x64 · see README for dependencies <small>Latest release ↗</small></a>
-<p>The files are unsigned. Windows may show a publisher warning. <a data-kind="checksums" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Verify checksums ↗</a></p></section>
+<a class="file" data-kind="linux" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest/download/RustPDF-linux-x64.tar.gz">Linux x64 (.tar.gz) <small>Latest release ↗</small></a>
+<p>The files are unsigned. Windows may show a publisher warning. <a data-kind="checksums" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Verify checksums ↗</a></p>
+<details id="linux-setup">
+<summary>Install on Ubuntu 24.04 x64</summary>
+<p>Download the Linux archive, then open a terminal in your download folder. These commands install the desktop libraries and Poppler, unpack RustPDF and launch it.</p>
+<pre><code>sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
+mkdir -p RustPDF
+tar -xzf RustPDF-linux-x64.tar.gz -C RustPDF
+./RustPDF/rustpdf</code></pre>
+<p>Linux renders up to 8192 pixels per side. If a large page exceeds that limit, lower the export DPI.</p>
+</details></section>
 <section id="community">
 <div class="eyebrow">Open source · MIT license</div>
 <h2>Help shape RustPDF.</h2>
@@ -81,7 +101,7 @@
 <a class="button" id="give-star" href="https://github.com/badgujarkunal93-blip/rustpdf" target="_blank" rel="noopener">★ Star on GitHub ↗</a>
 <a id="continue" aria-disabled="true">Download available in 10s</a>
 </dialog>
-<script defer src="release.js?v=5"></script>
+<script defer src="release.js?v=6"></script>
 <footer>RustPDF · MIT license <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Release notes ↗</a><a href="https://github.com/badgujarkunal93-blip/rustpdf/issues">Report an issue ↗</a></footer>
 <script>
 const picker = document.querySelector('.switch');

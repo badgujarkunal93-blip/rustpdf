@@ -27,6 +27,7 @@ h1 span{background:linear-gradient(110deg,#324fd1,#7043da);background-clip:text;
 #downloads .file:nth-of-type(2){grid-row:3}
 #downloads .file:nth-of-type(3){grid-row:4}
 #downloads p{grid-row:3/5}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
 @media(max-width:990px){.grid{grid-template-columns:repeat(2,1fr)}#downloads{display:block}}
 @media(max-width:580px){.grid{grid-template-columns:1fr}.secondary{margin:10px auto 0;width:fit-content}.tag{font-size:10px!important}body::after{opacity:.5}}
 .tag,.eyebrow{font-size:12px;font-weight:650;letter-spacing:1.4px;text-transform:uppercase;color:var(--accent)}
@@ -52,7 +53,6 @@ button[aria-pressed=true]{background:var(--ink);color:white}
 #shot{display:block;width:100%;border-radius:14px;border:1px solid var(--line);cursor:zoom-in}
 #tools,#downloads{padding:96px 0 0}
 h2{font-size:clamp(32px,5vw,48px);margin:12px 0 35px}
-.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
 article{padding:24px 20px;background:white;border:1px solid var(--line);border-radius:16px}
 article svg{display:block;background:var(--tint);color:var(--color);border-radius:10px;padding:10px;width:42px;height:42px;stroke-width:1.8}
 h3{letter-spacing:-.03em;font-size:19px;margin:18px 0 10px}
@@ -87,3 +87,17 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #continue[aria-disabled]{cursor:wait;color:var(--muted);font-variant-numeric:tabular-nums;text-decoration:none}
 #continue[href]{margin-top:12px;padding:14px;background:var(--accent);color:white;border-radius:12px}
 @media(max-width:400px){.star{padding:6px 9px}nav{gap:8px}.brand{font-size:16px}}
+
+.quick-links{margin-top:18px;font-size:14px;color:var(--muted)}
+.quick-links a,#updates a,#linux-setup summary{color:var(--accent);font-weight:600}
+.quick-links a:hover,#updates a:hover{text-decoration:underline}
+#updates{padding:64px 0 32px}
+.changes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4vw;margin-bottom:20px}
+.changes h3{margin:0 0 8px;letter-spacing:-.025em}
+.changes p{margin:0;color:var(--muted)}
+#linux-setup{grid-column:1/-1;margin-top:24px;background:white;border:1px solid var(--line);border-radius:14px;padding:18px 22px;min-width:0}
+#linux-setup summary{cursor:pointer}
+#linux-setup pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f3fc;padding:16px;border-radius:10px;line-height:1.8}
+#linux-setup p{margin-bottom:0}
+@media(max-width:800px){.changes{grid-template-columns:1fr;gap:20px}}
+@media(max-width:580px){.hero .button,.hero .secondary{width:min(100%,260px);justify-content:center}.quick-links a{display:inline-block}.file{gap:12px}.file small{text-align:right}}

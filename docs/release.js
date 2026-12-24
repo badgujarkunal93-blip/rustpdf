@@ -34,6 +34,13 @@ document.addEventListener('visibilitychange', stars);
 const dialog = document.querySelector('#support');
 const proceed = document.querySelector('#continue');
 const links = document.querySelectorAll('[data-kind]');
+const setup = document.querySelector('#linux-setup');
+function showSetup() {
+  if (location.hash === '#linux-setup') setup.open = true;
+}
+showSetup();
+window.addEventListener('hashchange', showSetup);
+document.querySelector('a[href="#linux-setup"]').addEventListener('click', () => { setup.open = true; });
 let lookup;
 let checked = 0;
 function refresh() {
@@ -44,9 +51,10 @@ function refresh() {
     for (const link of links) {
       const kind = link.dataset.kind;
       const file = release?.assets.find(a => a.state === 'uploaded' && formats[kind][1].test(a.name));
-      link.href = file?.browser_download_url || latest;
+      link.href = file?.browser_download_url || (kind === 'linux' ? latest + '/download/RustPDF-linux-x64.tar.gz' : latest);
       const size = link.querySelector('small');
       if (size) size.textContent = file ? (file.size / 1e6).toFixed(2) + ' MB ↓' : 'View latest release ↗';
+      if (!release && kind === 'linux' && size) size.textContent = 'Download ↓';
       link.hidden = Boolean(release && !file && !['installer','portable'].includes(kind));
     }
   });
@@ -76,6 +84,7 @@ for (const link of links) {
   link.addEventListener('click', async event => {
     if (!dialog.showModal) return;
     event.preventDefault();
+    if (link.dataset.kind === "linux") setup.open = true;
     document.querySelector('#choice').textContent = formats[link.dataset.kind][0];
     const request = {deadline: Date.now() + 10000};
     pending = request;
