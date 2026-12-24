@@ -120,7 +120,7 @@ Batch mode is available for supported operations, including compression, rotatio
 
 ## Build from Source
 
-Building requires 64-bit Windows 10 or 11 (page previews use the native `Windows.Data.Pdf` API) and [rustup](https://rustup.rs). Both Windows toolchains are supported — pick one:
+Building requires 64-bit Windows 10 or 11 (page previews use the native `Windows.Data.Pdf` API) and [rustup](https://rustup.rs). Both Windows toolchains are supported. Pick one:
 
 ### Option A: MSVC (matches CI)
 
