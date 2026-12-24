@@ -1,5 +1,7 @@
 use crate::config::QuickOpenHotkey;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
+#[cfg(windows)]
+use anyhow::Context;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
