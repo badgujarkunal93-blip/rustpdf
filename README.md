@@ -118,6 +118,53 @@ This is a workflow comparison, not a performance or feature ranking against a pa
 
 Batch mode is available for supported operations, including compression, rotation, unlocking, metadata removal, and watermarking.
 
+## Build from Source
+
+Building requires 64-bit Windows 10 or 11 (page previews use the native `Windows.Data.Pdf` API) and [rustup](https://rustup.rs). Both Windows toolchains are supported — pick one:
+
+### Option A: MSVC (matches CI)
+
+1. Install [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload. This provides the linker and the Windows SDK, including `rc.exe` for embedding the app icon and version info.
+2. Use the default stable toolchain:
+
+   ```powershell
+   rustup default stable-msvc
+   ```
+
+### Option B: MinGW-w64 (GNU)
+
+1. Install the GNU toolchain:
+
+   ```powershell
+   rustup toolchain install stable-x86_64-pc-windows-gnu
+   ```
+
+2. Install MinGW-w64 so `gcc` and `windres.exe` are on `PATH`. With [MSYS2](https://www.msys2.org):
+
+   ```powershell
+   pacman -S mingw-w64-ucrt-x86_64-toolchain
+   ```
+
+   and add `C:\msys64\ucrt64\bin` to `PATH`. `build.rs` also looks for `windres.exe` at `C:\msys64\ucrt64\bin` automatically.
+
+3. Build with the GNU toolchain (drop the `+` form if you set it as default via `rustup default stable-x86_64-pc-windows-gnu`):
+
+   ```powershell
+   cargo +stable-x86_64-pc-windows-gnu test --locked
+   cargo +stable-x86_64-pc-windows-gnu build --release --locked
+   ```
+
+### Run and package
+
+```powershell
+cargo test --locked
+cargo build --release --locked
+```
+
+The binary is written to `target\release\rustpdf.exe`. A portable copy only needs the `.exe`; to match the official portable ZIP, bundle `rustpdf.exe`, `assets/rustpdf.ico`, and `README.md`. The Windows installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) (`choco install innosetup`, then `iscc installer/rustpdf.iss`).
+
+If neither `rc.exe` nor `windres.exe` is found, the build still succeeds but prints a warning and skips embedding the icon and version info.
+
 ## Contributing
 
 RustPDF is open to open-source contributions. Bug reports, reproducible issues, documentation fixes, translations, and focused pull requests are welcome.
