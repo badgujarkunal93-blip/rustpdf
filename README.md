@@ -89,14 +89,32 @@ Batch mode is available for supported operations, including compression, rotatio
 
 ## Build from source
 
-On Windows x64 with Rust and the MSVC build tools installed, run
+For Windows x64, install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload and a Windows SDK. Install [Rust via rustup](https://rustup.rs/) using the default MSVC toolchain. Then run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/badgujarkunal93-blip/rustpdf.git
 cd rustpdf
+cargo test --locked
 cargo build --release --locked
 .\target\release\rustpdf.exe
 ```
+
+If the executable has no icon, check the build warnings. `build.rs` looks for the Windows SDK resource compiler (`rc.exe`) first, then MinGW-w64's `windres.exe`. If neither is available, the build skips the icon and version information.
+
+<details>
+<summary>Package a Windows build</summary>
+
+To match the portable ZIP, place `target\release\rustpdf.exe`, `assets\rustpdf.ico` and `README.md` together at the root of the archive.
+
+For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run the following from the repository root after the release build. The installer is written to `dist\`.
+
+```powershell
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\rustpdf.iss
+```
+
+</details>
+
+**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. PDF previews and PDF-to-image export still require the Windows renderer.
 
 ## Contributing
 
