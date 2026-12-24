@@ -1,76 +1,43 @@
 <div align="center">
-  <img src="assets/rustpdf.png" width="112" alt="RustPDF app icon">
+  <img src="docs/images/rustpdf.png" alt="" width="76">
   <h1>RustPDF</h1>
-  <p><strong>Offline PDF Studio for Windows</strong></p>
-  <p>30 PDF tools. One desktop app. Your files stay on your device.</p>
-
-https://github.com/user-attachments/assets/fb9d69cc-bbb3-43fb-b887-76337a998782
-
-
-  <img src="assets/readme-banner.gif" width="1000" alt="RustPDF: 30 tools, built with Rust, open to contributions. Decorative animation, not a performance demonstration.">
-  <img src="assets/workflow-loop.gif" width="1000" alt="Animated overview of RustPDF's Organize, Split, and Compress PDF tools.">
-
+  <p><strong>30 offline PDF tools for Windows.</strong> Built in Rust and released under the MIT license.</p>
   <p>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img src="https://img.shields.io/github/v/release/badgujarkunal93-blip/rustpdf?display_name=tag&style=for-the-badge&color=5845F5" alt="Latest release"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/badgujarkunal93-blip/rustpdf?style=for-the-badge&color=16AF69" alt="MIT License"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20x64-009DCD?style=for-the-badge" alt="Windows x64">
-    <img src="https://img.shields.io/badge/built%20with-Rust-F07032?style=for-the-badge&logo=rust" alt="Built with Rust">
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-5146db?style=for-the-badge"></a>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img alt="Release notes" src="https://img.shields.io/badge/Release_notes-v0.1.0-147c70?style=for-the-badge"></a>
   </p>
-
-  <p>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><strong>Download RustPDF</strong></a>
-    ·
-    <a href="#features">Explore features</a>
-    ·
-    <a href="#contributing">Contribute</a>
-    ·
-    <a href="#paid-promotion--sponsorship">Paid sponsorship</a>
-  </p>
+  <p><a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> · <a href="#download">Downloads</a> · <a href="#features">Tool directory</a> · <a href="#contributing">Contribute</a></p>
 </div>
 
----
+[![RustPDF home screen with quick actions, category icons and all 30 tools](docs/images/home.png)](docs/images/home.png)
 
-RustPDF is an open-source Windows desktop app for common PDF tasks. It combines 30 tools in one Rust application, with file operations performed locally by the app. Windows previews use the native `Windows.Data.Pdf` renderer.
-
-The README animations are original RustPDF artwork. Their lightweight, self-contained presentation was inspired by [living-canvas](https://github.com/shouvik12/living-canvas) and [look-what-i-can-do](https://github.com/SuperLogicAI/look-what-i-can-do), both MIT-licensed projects.
+Open a PDF, drag pages into order, then compress the result for email. RustPDF processes documents on your device. You can work offline without an account.
 
 ## Download
 
-Get the current Windows release from [GitHub Releases](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
+| Windows x64 | Size | Choose this for |
+| --- | ---: | --- |
+| [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe) | 6.65 MB | Start Menu shortcuts and optional PDF integration |
+| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip) | 7.32 MB | A folder with the app, documentation and licenses |
+| [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Standalone-x64.exe) | 16.23 MB | Running the app directly without installing |
 
-| v0.1.0 download | File size | Choose it if… |
-|---|---:|---|
-| [Windows installer](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe) | 6.87 MB (6.55 MiB) | You want RustPDF installed in Windows. |
-| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip) | 7.13 MB (6.80 MiB) | You want to extract the app and run it without an installer. |
+The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
 
-Sizes are the exact GitHub Release asset sizes, rounded to two decimals. The installer is unsigned; Windows may show a publisher warning.
+The refreshed v0.1.0 downloads use [commit e4bad58](https://github.com/badgujarkunal93-blip/rustpdf/commit/e4bad58bb252bfd7f26f012aad271de689790f7a). The original tag still points to the earlier interface.
 
-## Why RustPDF
+## Inside the workspace
 
-- **Aiming for lightning-fast workflows.** Built with Rust, with background processing and lazy page previews. This is a design goal; startup and processing speeds have not been benchmarked.
-- **One place for 30 PDF tools** covering page organization, conversion, security, and optimization.
-- **Local file workflow:** open and process PDFs in the desktop app without sending them to a web service.
-- **Native Windows previews** powered by `Windows.Data.Pdf`.
-- **Built with Rust** using `eframe`/`egui` for the interface and `lopdf` for PDF operations.
-- **Open source under MIT** so the community can inspect and contribute to the project.
+| Organize pages | Compress documents |
+| --- | --- |
+| [![Page thumbnails with a selected page and export summary](docs/images/organize.png)](docs/images/organize.png) | [![PDF preview and compression controls](docs/images/compress.png)](docs/images/compress.png) |
+| Drag thumbnails to reorder pages. Select several to rotate or remove them together. | Preview your PDF, choose a compression level or set a target size. |
 
-### A practical comparison
-
-| | RustPDF v0.1.0 | Browser-based PDF services |
-|---|---|---|
-| Where it runs | Windows desktop app | Web browser; provider workflow varies |
-| Built-in PDF tools | 30 | Varies by service |
-| File workflow | Files are opened and processed by the local app | File handling depends on the provider; some services upload files |
-| Download | 6.87 MB installer or 7.13 MB portable ZIP | Usually no desktop installer |
-| Speed comparison | Not benchmarked | Not benchmarked |
-
-This is a workflow comparison, not a performance or feature ranking against a particular product. No controlled speed comparison has been published.
+Press **Ctrl + K** to search tools. Hover over a tool and click the star to keep it in Favorites.
 
 ## Features
 
-| 📚 Bring order | ✂️ Make it fit | 🎨 Make it yours | 🤝 Build together |
-|---|---|---|---|
-| Organize and merge pages | Split, crop, and compress | Watermarks and page numbers | MIT license and open contributions |
+<details>
+<summary><strong>Explore all 30 tools and batch processing</strong></summary>
 
 ### Organize & split
 
@@ -118,17 +85,24 @@ This is a workflow comparison, not a performance or feature ranking against a pa
 
 Batch mode is available for supported operations, including compression, rotation, unlocking, metadata removal, and watermarking.
 
+</details>
+
+## Build from source
+
+On Windows x64 with Rust and the MSVC build tools installed, run
+
+```powershell
+git clone https://github.com/badgujarkunal93-blip/rustpdf.git
+cd rustpdf
+cargo build --release --locked
+.\target\release\rustpdf.exe
+```
+
 ## Contributing
 
-RustPDF is open to open-source contributions. Bug reports, reproducible issues, documentation fixes, translations, and focused pull requests are welcome.
+Bug reports, documentation fixes and focused pull requests are welcome. Include steps to reproduce issues and run `cargo test --locked` before submitting changes.
 
-1. Fork the repository and create a branch for your change.
-2. Keep pull requests focused and describe how you verified the change.
-3. Run the test suite before opening the pull request:
-
-   ```powershell
-   cargo test --locked
-
+The [website](docs/index.html) uses plain HTML, CSS and JavaScript. The desktop app bundles a [Lucide icon subset](assets/lucide-LICENSE.txt).
 
 ## Paid promotion & sponsorship
 

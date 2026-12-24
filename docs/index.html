@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustPDF — Offline PDF tools for Windows</title>
+<meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows x64.">
+<link rel="icon" href="images/rustpdf.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
+<nav><a href="#tools">Tools</a><a href="#downloads">Downloads</a><a href="https://github.com/badgujarkunal93-blip/rustpdf">GitHub ↗</a></nav></header>
+<main>
+<section class="hero">
+<div class="tag"><b></b> Windows x64 &nbsp; / &nbsp; Open source</div>
+<h1>Your PDFs.<br><span>Your computer.</span></h1>
+<p>Reorder pages, merge files and shrink large documents with 30 free tools that run offline.</p>
+<a class="button" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe"><svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M1 1h8v8H1zM11 1h8v8h-8zM1 11h8v8H1zM11 11h8v8h-8z"/></svg>Download for Windows</a>
+<a class="secondary" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip">Portable ZIP ↓</a>
+</section>
+<section class="tour" aria-label="App screenshots">
+<div class="switch" hidden><button aria-pressed="true" data-shot="home">Home</button><button aria-pressed="false" data-shot="organize">Organize</button><button aria-pressed="false" data-shot="compress">Compress</button></div>
+<a id="full" href="images/home.png" target="_blank" rel="noopener"><img id="shot" src="images/home.png" alt="RustPDF home screen with quick actions and the tool library"></a>
+</section>
+<section id="tools"><div class="eyebrow">Inside RustPDF</div><h2>30 tools. One workspace.</h2>
+<div class="grid"><article style="--color:#5845d1;--tint:#efedff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M10 9v12"/></svg><h3>Organize & split</h3><ul><li>View PDF</li><li>Organize PDFs</li><li>Merge PDF</li><li>Split PDF</li><li>Extract PDF Pages</li><li>Remove PDF Pages</li><li>Sort PDF Pages</li><li>Rotate PDF Pages</li><li>Pages per Sheet</li></ul></article>
+<article style="--color:#097d6f;--tint:#e0f6f2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h18l-5-5M21 17H3l5 5"/></svg><h3>Convert & create</h3><ul><li>Images to PDF</li><li>Extract PDF Images</li><li>PDF to Images</li><li>PDF to Text</li><li>Add Watermark</li><li>Add Page Numbers</li><li>PDF Overlay</li></ul></article>
+<article style="--color:#ae541d;--tint:#fff0de"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h9m4 0h5M3 17h4m4 0h10M12 4v6M8 14v6"/></svg><h3>Optimize & edit</h3><ul><li>Compress PDF</li><li>Web Optimize PDF</li><li>Crop PDF</li><li>Repair PDF</li><li>Compare PDFs</li><li>Edit Metadata</li><li>Edit Bookmarks</li><li>Change Page Size</li></ul></article>
+<article style="--color:#2867c3;--tint:#e7f0ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></svg><h3>Security & sign</h3><ul><li>Sign PDF</li><li>Protect PDF</li><li>Unlock PDF</li><li>Redact PDF</li><li>Flatten PDF</li><li>Remove Metadata</li></ul></article>
+</div></section>
+<section id="downloads"><div class="eyebrow">Windows x64 &nbsp; / &nbsp; v0.1.0</div><h2>Choose your download</h2>
+<a class="file" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe">Windows installer <small>6.65 MB ↓</small></a>
+<a class="file" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip">Portable ZIP <small>7.32 MB ↓</small></a>
+<a class="file" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Standalone-x64.exe">Standalone EXE <small>16.23 MB ↓</small></a>
+<p>The files are unsigned. Windows may show a publisher warning. <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/SHA256SUMS.txt">Verify checksums ↗</a></p></section>
+</main>
+<footer>RustPDF · MIT license <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Release notes ↗</a><a href="https://github.com/badgujarkunal93-blip/rustpdf/issues">Report an issue ↗</a></footer>
+<script>
+const picker = document.querySelector('.switch');
+picker.hidden = false;
+picker.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  for (const item of picker.children) item.setAttribute('aria-pressed', String(item === button));
+  const path = 'images/' + button.dataset.shot + '.png';
+  const image = document.querySelector('#shot');
+  image.src = path;
+  image.alt = 'RustPDF ' + button.textContent + ' screen';
+  document.querySelector('#full').href = path;
+});
+</script></body></html>
