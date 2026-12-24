@@ -9,7 +9,7 @@
   <p><a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> · <a href="#download">Downloads</a> · <a href="#features">Tool directory</a> · <a href="#contributing">Contribute</a></p>
 </div>
 
-[![RustPDF home screen with quick actions, category icons and all 30 tools](docs/images/home.png)](docs/images/home.png)
+[![RustPDF v0.2.0 organizer showing original page 3 moved to position 2, a large preview, Zoom in, Save and Save as copy](docs/images/organize.png)](docs/images/organize.png)
 
 Open a PDF, drag pages into order, then compress the result for email. RustPDF processes documents on your device. You can work offline without an account.
 
@@ -24,14 +24,19 @@ Open a PDF, drag pages into order, then compress the result for email. RustPDF p
 
 The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
 
-The refreshed v0.2.0 downloads use [commit e4bad58](https://github.com/badgujarkunal93-blip/rustpdf/commit/e4bad58bb252bfd7f26f012aad271de689790f7a). The original tag still points to the earlier interface.
+## Inside RustPDF v0.2.0
 
-## Inside the workspace
+The organizer above shows **Blue ridge** moved from page 3 to page 2. Zoom in to check the text, then choose **Save** to confirm replacing the original or **Save as copy** to keep both versions.
 
-| Organize pages | Compress documents |
+| View PDF | PDF to Images |
 | --- | --- |
-| [![Page thumbnails with a selected page and export summary](docs/images/organize.png)](docs/images/organize.png) | [![PDF preview and compression controls](docs/images/compress.png)](docs/images/compress.png) |
-| Drag thumbnails to reorder pages. Select several to rotate or remove them together. | Preview your PDF, choose a compression level or set a target size. |
+| [![Alpine Trails in the PDF viewer](docs/images/view.png)](docs/images/view.png) | [![Page preview and PNG, JPG and DPI controls](docs/images/export.png)](docs/images/export.png) |
+| Browse the document and jump between sections. | Export pages as PNG or JPG on Windows and Linux. |
+
+| Home | Compress PDF |
+| --- | --- |
+| [![Home with search and quick actions](docs/images/home.png)](docs/images/home.png) | [![PDF preview and compression controls](docs/images/compress.png)](docs/images/compress.png) |
+| Open a PDF or find a tool. | Choose a compression level or set a target size. |
 
 Press **Ctrl + K** to search tools. Hover over a tool and click the star to keep it in Favorites.
 
