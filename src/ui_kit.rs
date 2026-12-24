@@ -2084,61 +2084,7 @@ pub fn thumbnail_tile(
 
     let img_rect = card_rect.shrink(SP_8);
     if let Some(tex) = texture {
-        let tex_size = tex.size_vec2();
-        let rot = rotation_deg.rem_euclid(360);
-        let swapped = rot == 90 || rot == 270;
-        let aspect = if tex_size.x > 0.0 && tex_size.y > 0.0 {
-            if swapped {
-                tex_size.y / tex_size.x
-            } else {
-                tex_size.x / tex_size.y
-            }
-        } else {
-            0.75
-        };
-        let draw_rect = fit_rect_centered(img_rect, aspect);
-        let mut mesh = egui::Mesh::with_texture(tex.id());
-        let uvs = match rot {
-            90 => [
-                Pos2::new(0.0, 1.0),
-                Pos2::new(0.0, 0.0),
-                Pos2::new(1.0, 0.0),
-                Pos2::new(1.0, 1.0),
-            ],
-            180 => [
-                Pos2::new(1.0, 1.0),
-                Pos2::new(0.0, 1.0),
-                Pos2::new(0.0, 0.0),
-                Pos2::new(1.0, 0.0),
-            ],
-            270 => [
-                Pos2::new(1.0, 0.0),
-                Pos2::new(1.0, 1.0),
-                Pos2::new(0.0, 1.0),
-                Pos2::new(0.0, 0.0),
-            ],
-            _ => [
-                Pos2::new(0.0, 0.0),
-                Pos2::new(1.0, 0.0),
-                Pos2::new(1.0, 1.0),
-                Pos2::new(0.0, 1.0),
-            ],
-        };
-        let corners = [
-            draw_rect.left_top(),
-            draw_rect.right_top(),
-            draw_rect.right_bottom(),
-            draw_rect.left_bottom(),
-        ];
-        for i in 0..4 {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: corners[i],
-                uv: uvs[i],
-                color: Color32::WHITE,
-            });
-        }
-        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
-        painter.add(mesh);
+        paint_pdf_page(painter, img_rect, tex, rotation_deg);
     } else {
         painter.rect_filled(
             img_rect,
@@ -2335,4 +2281,71 @@ pub fn draw_mini_trash(painter: &Painter, c: Pos2, color: Color32) {
 
 pub fn draw_mini_gear(painter: &Painter, r: Rect, color: Color32) {
     icons::paint_ui_icon(painter, r, UiIcon::Settings, color);
+}
+
+pub fn pdf_page_rect(img_rect: Rect, tex_size: Vec2, rotation_deg: i32) -> Rect {
+    let rot = rotation_deg.rem_euclid(360);
+    let swapped = rot == 90 || rot == 270;
+    let aspect = if tex_size.x > 0.0 && tex_size.y > 0.0 {
+        if swapped {
+            tex_size.y / tex_size.x
+        } else {
+            tex_size.x / tex_size.y
+        }
+    } else {
+        0.75
+    };
+    fit_rect_centered(img_rect, aspect)
+}
+
+pub fn paint_pdf_page(
+    painter: &egui::Painter,
+    img_rect: Rect,
+    tex: &egui::TextureHandle,
+    rotation_deg: i32,
+) {
+    let rot = rotation_deg.rem_euclid(360);
+    let draw_rect = pdf_page_rect(img_rect, tex.size_vec2(), rot);
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    let uvs = match rot {
+        90 => [
+            Pos2::new(0.0, 1.0),
+            Pos2::new(0.0, 0.0),
+            Pos2::new(1.0, 0.0),
+            Pos2::new(1.0, 1.0),
+        ],
+        180 => [
+            Pos2::new(1.0, 1.0),
+            Pos2::new(0.0, 1.0),
+            Pos2::new(0.0, 0.0),
+            Pos2::new(1.0, 0.0),
+        ],
+        270 => [
+            Pos2::new(1.0, 0.0),
+            Pos2::new(1.0, 1.0),
+            Pos2::new(0.0, 1.0),
+            Pos2::new(0.0, 0.0),
+        ],
+        _ => [
+            Pos2::new(0.0, 0.0),
+            Pos2::new(1.0, 0.0),
+            Pos2::new(1.0, 1.0),
+            Pos2::new(0.0, 1.0),
+        ],
+    };
+    let corners = [
+        draw_rect.left_top(),
+        draw_rect.right_top(),
+        draw_rect.right_bottom(),
+        draw_rect.left_bottom(),
+    ];
+    for i in 0..4 {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: corners[i],
+            uv: uvs[i],
+            color: Color32::WHITE,
+        });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(mesh);
 }

@@ -238,7 +238,7 @@ pub fn render_pdf_preview(
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn render_pdf_preview(
     _path: &Path,
     _target_width_px: u32,
@@ -355,7 +355,7 @@ pub fn render_single_pdf_page(
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn render_single_pdf_page(
     _path: &Path,
     _page_index: usize,
@@ -498,10 +498,10 @@ impl PdfSession {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct PdfSession;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl PdfSession {
     pub fn open(_path: &Path) -> Result<Self> {
         anyhow::bail!("Native PDF viewing is only available on Windows.")
@@ -516,7 +516,12 @@ impl PdfSession {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(target_os = "linux")]
+mod poppler;
+#[cfg(target_os = "linux")]
+pub use poppler::{render_at_dpi, render_pdf_preview, render_single_pdf_page, PdfSession};
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
     use lopdf::{dictionary, Document, Object, Stream};
@@ -576,6 +581,7 @@ mod tests {
         path
     }
 
+    #[cfg(windows)]
     #[test]
     fn winrt_guard_handles_reentrant_mta_and_sta_changed_mode() {
         // Fresh MTA thread: S_OK then nested S_FALSE

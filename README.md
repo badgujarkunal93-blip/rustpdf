@@ -1,10 +1,10 @@
 <div align="center">
   <img src="docs/images/rustpdf.png" alt="" width="76">
   <h1>RustPDF</h1>
-  <p><strong>30 offline PDF tools for Windows.</strong> Built in Rust and released under the MIT license.</p>
+  <p><strong>30 offline PDF tools for Windows and Linux.</strong> Built in Rust and released under the MIT license.</p>
   <p>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-5146db?style=for-the-badge"></a>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img alt="Release notes" src="https://img.shields.io/badge/Release_notes-v0.1.0-147c70?style=for-the-badge"></a>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Setup-x64.exe"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-5146db?style=for-the-badge"></a>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img alt="Release notes" src="https://img.shields.io/badge/Release_notes-v0.2.0-147c70?style=for-the-badge"></a>
   </p>
   <p><a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> · <a href="#download">Downloads</a> · <a href="#features">Tool directory</a> · <a href="#contributing">Contribute</a></p>
 </div>
@@ -15,15 +15,16 @@ Open a PDF, drag pages into order, then compress the result for email. RustPDF p
 
 ## Download
 
-| Windows x64 | Size | Choose this for |
-| --- | ---: | --- |
-| [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Setup-x64.exe) | 6.65 MB | Start Menu shortcuts and optional PDF integration |
-| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-windows-x64-portable.zip) | 7.32 MB | A folder with the app, documentation and licenses |
-| [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/RustPDF-0.1.0-Standalone-x64.exe) | 16.23 MB | Running the app directly without installing |
+| Download (x64) | Choose this for |
+| --- | --- |
+| [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Setup-x64.exe) | Start Menu shortcuts and optional PDF integration |
+| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-windows-x64-portable.zip) | A folder with the app, documentation and licenses |
+| [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Standalone-x64.exe) | Running the app directly without installing |
+| [Linux archive](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | Ubuntu 24.04 x64. Install `poppler-utils` and `libxkbcommon-x11-0`, extract the archive and run `./rustpdf`. |
 
-The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.1.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
+The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
 
-The refreshed v0.1.0 downloads use [commit e4bad58](https://github.com/badgujarkunal93-blip/rustpdf/commit/e4bad58bb252bfd7f26f012aad271de689790f7a). The original tag still points to the earlier interface.
+The refreshed v0.2.0 downloads use [commit e4bad58](https://github.com/badgujarkunal93-blip/rustpdf/commit/e4bad58bb252bfd7f26f012aad271de689790f7a). The original tag still points to the earlier interface.
 
 ## Inside the workspace
 
@@ -42,7 +43,7 @@ Press **Ctrl + K** to search tools. Hover over a tool and click the star to keep
 ### Organize & split
 
 - **View PDF** - Read-only viewer for the active PDF with a table-of-contents and thumbnail sidebar, zoom, fit to width/page, view-only rotation, continuous scrolling, and full screen. Shortcuts: `+`/`-` zoom, `0` fit width, `F` toggle fit width/page, `F11` full screen, `Home`/`End` first/last page.
-- **Organize PDFs** — Preview page thumbnails, reorder pages, select multiple pages, rotate or delete, and undo/redo changes.
+- **Organize PDFs** — Open a PDF from Home to preview it beside draggable thumbnails. Zoom in to compare text, rotate or delete pages, and undo or redo edits. **Save** (Ctrl+S) asks before replacing the original. **Save as copy** keeps the original unchanged.
 - **Merge PDF** — Combine files, reorder them, and enter page ranges for individual files.
 - **Split PDF** — Split by page ranges, every page, fixed page counts, approximate file size, or bookmarks.
 - **Extract PDF Pages** — Save selected page ranges to a new PDF.
@@ -104,7 +105,7 @@ If the executable has no icon, check the build warnings. `build.rs` looks for th
 <details>
 <summary>Package a Windows build</summary>
 
-To match the portable ZIP, place `target\release\rustpdf.exe`, `assets\rustpdf.ico` and `README.md` together at the root of the archive.
+To match the portable ZIP, place `target\release\rustpdf.exe`, `assets\rustpdf.ico` `README.md`, `LICENSE` and `assets/lucide-LICENSE.txt` together at the root of the archive.
 
 For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run the following from the repository root after the release build. The installer is written to `dist\`.
 
@@ -114,7 +115,7 @@ For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and 
 
 </details>
 
-**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. PDF previews and PDF-to-image export still require the Windows renderer.
+**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. Install Poppler's `pdftoppm` for offline previews, the PDF viewer and PNG/JPEG export and the X11 keyboard library for desktop startup. On Ubuntu or Debian, run `sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1`. Windows uses its built-in renderer and needs no additional packages.
 
 ## Contributing
 

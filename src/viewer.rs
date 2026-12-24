@@ -1603,7 +1603,7 @@ mod tests {
         assert!((state.custom_zoom - 0.5 * ZOOM_STEP).abs() < 0.001);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn write_test_pdf(name: &str, page_count: usize) -> PathBuf {
         use lopdf::{dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.5");
@@ -1650,7 +1650,7 @@ mod tests {
         path
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn worker_opens_document_and_renders_page_into_cache() {
         use std::time::{Duration, Instant};

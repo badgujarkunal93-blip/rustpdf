@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
-struct TempDirGuard {
+pub(crate) struct TempDirGuard {
     path: PathBuf,
 }
 
 impl TempDirGuard {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "rustpdf_m4_{}_{}_{}",
@@ -31,7 +31,7 @@ impl TempDirGuard {
         Self { path }
     }
 
-    fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+    pub(crate) fn join(&self, name: impl AsRef<Path>) -> PathBuf {
         self.path.join(name)
     }
 }
@@ -1935,7 +1935,7 @@ fn m4_real_world_screenshots_652_to_662_images_to_pdf_and_preview() {
 // Phase 2 Tests (Items 8–16)
 // =============================================================================
 
-fn p2_make_pdf(path: &Path, pages: u32, text: &str) {
+pub(crate) fn p2_make_pdf(path: &Path, pages: u32, text: &str) {
     use lopdf::content::{Content, Operation};
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
@@ -2001,9 +2001,7 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
     let content = std::fs::read_to_string(&txt_out).unwrap();
     assert!(content.contains("Hello Phase Two"));
 
-    // Page rendering uses the native Windows.Data.Pdf renderer; skip the
-    // image-export half where that renderer does not exist.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let img_dir = dir.join("imgs");
         let n =
@@ -2013,6 +2011,15 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
         let n2 =
             pdf_to_images_cancellable(&src, &jpg_dir, ImageExportFormat::Jpg, 96, None).unwrap();
         assert_eq!(n2, 3);
+        for (dir, ext) in [(&img_dir, "png"), (&jpg_dir, "jpg")] {
+            let read = |page| image::open(dir.join(format!("sample_page_{page:03}.{ext}"))).unwrap().to_rgb8();
+            let first = read(1);
+            assert!(first.width() > 0 && first.height() > first.width());
+            #[cfg(target_os = "linux")]
+            assert_eq!(first.dimensions(), (816, 1056));
+            assert!(first.pixels().any(|p| p[0] < 100));
+            assert!(first != read(3), "different pages rendered identically");
+        }
     }
 }
 

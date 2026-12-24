@@ -3958,13 +3958,17 @@ pub fn pdf_to_images_cancellable(
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
     let clamped_dpi = dpi.clamp(72, 300);
     // Estimate pixel width from standard Letter width (8.5") scaled by DPI
+    #[cfg(not(target_os = "linux"))]
     let target_width_px = ((8.5_f32 * clamped_dpi as f32).round() as u32).clamp(600, 2600);
 
     let mut exported = 0usize;
     for page_idx in 0..info.page_count {
         check_cancel(cancel)?;
-        let rendered = crate::pdf_preview::render_single_pdf_page(input, page_idx, target_width_px)
-            .map_err(|e| anyhow!("Failed to render page {}: {}", page_idx + 1, e))?;
+        #[cfg(target_os = "linux")]
+        let result = crate::pdf_preview::render_at_dpi(input, page_idx, clamped_dpi);
+        #[cfg(not(target_os = "linux"))]
+        let result = crate::pdf_preview::render_single_pdf_page(input, page_idx, target_width_px);
+        let rendered = result.map_err(|e| anyhow!("Failed to render page {}: {}", page_idx + 1, e))?;
         let out_stem = format!("{}_page_{:03}", stem, page_idx + 1);
         let out_path = unique_file_path(output_dir, &out_stem, format.ext());
         let rgba = image::RgbaImage::from_raw(

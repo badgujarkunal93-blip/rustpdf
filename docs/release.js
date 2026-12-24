@@ -5,6 +5,7 @@ const formats = {
   installer: ['Windows installer', /^RustPDF-[\d.]+-Setup-x64\.exe$/i],
   portable: ['Portable ZIP', /^RustPDF-windows-x64-portable\.zip$/i],
   standalone: ['Standalone EXE', /^RustPDF-[\d.]+-Standalone-x64\.exe$/i],
+  linux: ['Linux archive', /^RustPDF-linux-x64\.tar\.gz$/i],
   checksums: ['Checksums', /^SHA256SUMS\.txt$/i]
 };
 async function github(path) {
