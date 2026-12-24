@@ -13,23 +13,44 @@ async function github(path) {
   if (!response.ok) throw new Error('GitHub unavailable');
   return response.json();
 }
-let lastCount = 0;
-async function stars() {
-  if (document.hidden || Date.now() - lastCount < 15000) return;
-  lastCount = Date.now();
-  try {
-    const {stargazers_count: count} = await github('');
-    if (Number.isInteger(count)) {
-      document.querySelectorAll('[data-stars]').forEach(el => {
-        el.textContent = count.toLocaleString();
-        el.parentElement.setAttribute('aria-label', 'Star RustPDF on GitHub, ' + count + ' stars');
-      });
+async function downloadTotal() {
+  let total = 0;
+  for (let page = 1; ; page++) {
+    const releases = await github('/releases?per_page=100&page=' + page);
+    for (const release of releases) {
+      if (release.draft) continue;
+      for (const asset of release.assets) {
+        if (asset.state === 'uploaded' && /\.(exe|zip|tar\.gz)$/i.test(asset.name)) {
+          total += asset.download_count;
+        }
+      }
     }
-  } catch { /* Keep the repository link usable when offline or rate limited. */ }
+    if (releases.length < 100) return total;
+  }
 }
-stars();
-setInterval(stars, 120000);
-document.addEventListener('visibilitychange', stars);
+
+// Keep the last published counts visible if GitHub is unavailable.
+let lastCount = 0;
+function refreshStats() {
+  if (document.hidden || Date.now() - lastCount < 300000) return;
+  lastCount = Date.now();
+  github('').then(({stargazers_count: count}) => {
+    if (!Number.isInteger(count)) return;
+    document.querySelectorAll('[data-stars]').forEach(el => {
+      el.textContent = count.toLocaleString();
+    });
+    document.querySelector('.repo-stats [data-stars]').parentElement.title = 'See GitHub stargazers';
+  }).catch(() => {});
+  downloadTotal().then(count => {
+    if (!Number.isInteger(count)) return;
+    const el = document.querySelector('[data-downloads]');
+    el.textContent = count.toLocaleString();
+    el.parentElement.title = 'App downloads across all GitHub releases, excluding checksums';
+  }).catch(() => {});
+}
+refreshStats();
+setInterval(refreshStats, 300000);
+document.addEventListener('visibilitychange', refreshStats);
 
 const dialog = document.querySelector('#support');
 const proceed = document.querySelector('#continue');

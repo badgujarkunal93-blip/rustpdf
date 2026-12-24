@@ -69,7 +69,18 @@ footer a:first-child{margin-left:auto}
 @media(max-width:580px){nav a:first-child{display:none}.brand{font-size:18px;gap:6px}header,footer{gap:10px;font-size:13px}.secondary{display:block}#tools,#downloads{padding-top:60px}.hero{padding-bottom:14px}footer a:first-child{margin:0}#shot{border-radius:6px}}
 
 [hidden]{display:none!important}
-.star{background:#fff;border:1px solid var(--line);border-radius:30px;padding:7px 14px;color:var(--accent);white-space:nowrap}
+header nav{margin-left:auto}
+.repo-link{background:var(--ink);color:white;padding:9px 16px;border-radius:12px;white-space:nowrap}
+.repo-link:hover{background:var(--accent);color:white;text-decoration:none}
+.repo-stats,.repo-stats a{display:flex;align-items:center;justify-content:center}
+.repo-stats{background:white;border:1px solid var(--line);border-radius:14px;padding:9px 0}
+.repo-stats a{gap:7px;padding:0 15px;white-space:nowrap}
+.repo-stats a+a{border-left:1px solid var(--line)}
+.repo-stats strong,.repo-stats svg,.repo-stats span,.repo-stats a:hover{color:var(--accent)}
+.repo-stats strong{font-variant-numeric:tabular-nums}
+@media(max-width:920px){header{flex-wrap:wrap;padding:16px 0;row-gap:14px}.repo-stats{width:100%}}
+@media(max-width:580px){.repo-stats a{font-size:12px;gap:5px;padding:0 9px}.repo-link{padding:8px 10px}}
+@media(max-width:400px){header nav a[href="#downloads"]{display:none}}
 #community{background:linear-gradient(120deg,#221e49,#4939ac);padding:clamp(28px,5vw,72px);border-radius:24px;color:white;margin-bottom:54px}
 #community .eyebrow{color:#cac8ff}
 #community h2,dialog h2{margin-bottom:16px}
@@ -89,7 +100,7 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #continue:hover{text-decoration:underline}
 #continue[aria-disabled]{cursor:wait;color:var(--muted);font-variant-numeric:tabular-nums;text-decoration:none}
 #continue[href]{margin-top:12px;padding:14px;background:var(--accent);color:white;border-radius:12px}
-@media(max-width:400px){.star{padding:6px 9px}nav{gap:8px}.brand{font-size:16px}}
+@media(max-width:400px){nav{gap:8px}.brand{font-size:16px}}
 
 .platform-downloads{display:grid;grid-template-columns:repeat(2,260px);justify-content:center;gap:14px}
 .platform-downloads .button{justify-content:center}
