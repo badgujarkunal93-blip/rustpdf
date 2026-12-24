@@ -88,6 +88,9 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #continue[href]{margin-top:12px;padding:14px;background:var(--accent);color:white;border-radius:12px}
 @media(max-width:400px){.star{padding:6px 9px}nav{gap:8px}.brand{font-size:16px}}
 
+.platform-downloads{display:grid;grid-template-columns:repeat(2,260px);justify-content:center;gap:14px}
+.platform-downloads .button{justify-content:center}
+.platform-downloads .button:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
 .quick-links{margin-top:18px;font-size:14px;color:var(--muted)}
 .quick-links a,#updates a,#linux-setup summary{color:var(--accent);font-weight:600}
 .quick-links a:hover,#updates a:hover{text-decoration:underline}
@@ -100,4 +103,4 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #linux-setup pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f3fc;padding:16px;border-radius:10px;line-height:1.8}
 #linux-setup p{margin-bottom:0}
 @media(max-width:800px){.changes{grid-template-columns:1fr;gap:20px}}
-@media(max-width:580px){.hero .button,.hero .secondary{width:min(100%,260px);justify-content:center}.quick-links a{display:inline-block}.file{gap:12px}.file small{text-align:right}}
+@media(max-width:580px){.platform-downloads{grid-template-columns:min(100%,260px)}.quick-links a{display:inline-block}.file{gap:12px}.file small{text-align:right}}
