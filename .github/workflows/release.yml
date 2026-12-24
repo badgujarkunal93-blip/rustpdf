@@ -12,6 +12,20 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check all targets (including tests)
+        run: cargo check --locked --all-targets
+
+      - name: Build debug binary
+        run: cargo build --locked
+
   windows:
     runs-on: windows-latest
     steps:
