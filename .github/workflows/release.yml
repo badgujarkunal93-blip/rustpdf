@@ -20,6 +20,9 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Run tests
+        run: cargo test --locked
+
       - name: Check all targets (including tests)
         run: cargo check --locked --all-targets
 
