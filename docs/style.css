@@ -79,5 +79,6 @@ dialog button{font-size:24px}
 dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #continue{color:var(--accent);padding:14px 0 0;font-weight:600}
 #continue:hover{text-decoration:underline}
-#give-star[hidden]+#continue{padding:14px;background:var(--accent);color:white;border-radius:12px}
+#continue[aria-disabled]{cursor:wait;color:var(--muted);font-variant-numeric:tabular-nums;text-decoration:none}
+#continue[href]{margin-top:12px;padding:14px;background:var(--accent);color:white;border-radius:12px}
 @media(max-width:400px){.star{padding:6px 9px}nav{gap:8px}.brand{font-size:16px}}

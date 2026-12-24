@@ -32,7 +32,6 @@ document.addEventListener('visibilitychange', stars);
 
 const dialog = document.querySelector('#support');
 const proceed = document.querySelector('#continue');
-const star = document.querySelector('#give-star');
 const links = document.querySelectorAll('[data-kind]');
 let lookup;
 let checked = 0;
@@ -53,30 +52,49 @@ function refresh() {
   return lookup;
 }
 refresh();
+let pending;
+let timer;
+
+function updateCountdown() {
+  if (!pending || !dialog.open) return;
+  const seconds = Math.ceil((pending.deadline - Date.now()) / 1000);
+  if (seconds > 0) {
+    proceed.textContent = 'Download available in ' + seconds + 's';
+  } else if (!pending.url) {
+    proceed.textContent = 'Checking latest release…';
+  } else {
+    clearInterval(timer);
+    proceed.href = pending.url;
+    proceed.removeAttribute('aria-disabled');
+    proceed.textContent = pending.url === latest ? 'View latest GitHub release ↗' : 'Download now ↓';
+  }
+}
+
 for (const link of links) {
   if (link.dataset.kind === 'checksums') continue;
   link.addEventListener('click', async event => {
-    if (!dialog.showModal || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!dialog.showModal) return;
     event.preventDefault();
     document.querySelector('#choice').textContent = formats[link.dataset.kind][0];
-    star.hidden = false;
+    const request = {deadline: Date.now() + 10000};
+    pending = request;
     proceed.removeAttribute('href');
-    proceed.textContent = 'Checking latest release…';
+    proceed.setAttribute('aria-disabled', 'true');
     dialog.showModal();
+    updateCountdown();
+    timer = setInterval(updateCountdown, 250);
     await refresh();
-    if (!dialog.open) return;
-    proceed.href = link.href;
-    updateAction();
+    if (pending !== request) return;
+    request.url = link.href;
+    updateCountdown();
   });
 }
-function updateAction() {
-  if (!proceed.href) return;
-  proceed.textContent = proceed.href === latest ? 'View latest GitHub release ↗' :
-    star.hidden ? 'Download now ↓' : 'Skip and download ↓';
-}
-star.addEventListener('click', () => {
-  star.hidden = true;
-  updateAction();
-  proceed.focus();
+document.addEventListener('visibilitychange', updateCountdown);
+dialog.addEventListener('close', () => {
+  clearInterval(timer);
+  pending = null;
 });
-proceed.addEventListener('click', () => dialog.close());
+proceed.addEventListener('click', event => {
+  if (!proceed.href) event.preventDefault();
+  else dialog.close();
+});
