@@ -6,7 +6,7 @@
 <title>RustPDF — Offline PDF tools for Windows</title>
 <meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows x64.">
 <link rel="icon" href="images/rustpdf.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
@@ -21,7 +21,7 @@
 </section>
 <section class="tour" aria-label="App screenshots">
 <div class="switch" hidden><button aria-pressed="true" data-shot="home">Home</button><button aria-pressed="false" data-shot="organize">Organize</button><button aria-pressed="false" data-shot="compress">Compress</button></div>
-<a id="full" href="images/home.png" target="_blank" rel="noopener"><img id="shot" src="images/home.png" alt="RustPDF home screen with quick actions and the tool library"></a>
+<a id="full" href="images/home.png?v=2" target="_blank" rel="noopener"><img id="shot" src="images/home.png?v=2" alt="RustPDF home screen with quick actions and the tool library"></a>
 </section>
 <section id="tools"><div class="eyebrow">Inside RustPDF</div><h2>30 tools. One workspace.</h2>
 <div class="grid"><article style="--color:#5845d1;--tint:#efedff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M10 9v12"/></svg><h3>Organize & split</h3><ul><li>View PDF</li><li>Organize PDFs</li><li>Merge PDF</li><li>Split PDF</li><li>Extract PDF Pages</li><li>Remove PDF Pages</li><li>Sort PDF Pages</li><li>Rotate PDF Pages</li><li>Pages per Sheet</li></ul></article>
@@ -43,7 +43,7 @@ picker.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   for (const item of picker.children) item.setAttribute('aria-pressed', String(item === button));
-  const path = 'images/' + button.dataset.shot + '.png';
+  const path = 'images/' + button.dataset.shot + '.png?v=2';
   const image = document.querySelector('#shot');
   image.src = path;
   image.alt = 'RustPDF ' + button.textContent + ' screen';
