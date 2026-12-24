@@ -42,11 +42,9 @@ h1{font-size:clamp(41px,8vw,86px);margin:18px 0 22px;font-weight:750}
 .tour{text-align:center}
 #film{position:relative;overflow:clip;max-width:1040px;margin:12px auto clamp(42px,6vw,86px);border-radius:clamp(12px,2vw,24px);background:#0b091b;box-shadow:0 24px 70px #29206838}
 #film video{display:block;width:100%;height:auto;border-radius:inherit}
-#film button{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;background:transparent}
-#film button span{position:absolute;bottom:7%;left:50%;transform:translateX(-50%);white-space:nowrap;background:white;color:#352481;padding:clamp(6px,1vw,13px) clamp(12px,2vw,24px);font-size:clamp(12px,1.5vw,16px)}
-
-#film button:hover span{background:#ece9ff}
-#film button:focus-visible span{outline:3px solid #ad9bff;outline-offset:4px}
+#film button{position:absolute;top:12px;right:12px;background:white;color:#352481;box-shadow:0 2px 12px #09082344}
+#film button:hover{background:#ece9ff}
+#film button:focus-visible{outline:3px solid #ad9bff;outline-offset:4px}
 .switch{margin-bottom:22px}
 button{background:none;border:none;font:600 14px "Segoe UI",sans-serif;color:var(--muted);padding:9px 16px;cursor:pointer;border-radius:99px}
 button:hover{background:#ffffff90}

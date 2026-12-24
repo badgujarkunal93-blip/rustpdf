@@ -6,7 +6,7 @@
 <title>RustPDF — Offline PDF tools for Windows</title>
 <meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows x64.">
 <link rel="icon" href="images/rustpdf.png">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
@@ -20,30 +20,31 @@
 <a class="secondary" data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Portable ZIP ↓</a>
 </section>
 <section id="film" aria-label="RustPDF launch film">
-<video controls playsinline preload="none" poster="images/launch.jpg" width="1920" height="1080" aria-label="Meet RustPDF in 45 seconds">
+<video controls playsinline autoplay muted poster="images/launch.jpg" width="1920" height="1080" aria-label="Meet RustPDF in 45 seconds">
 <source src="launch.mp4" type="video/mp4">
-<track kind="captions" src="launch.vtt" srclang="en" label="English">
+<track kind="captions" src="launch.vtt" srclang="en" label="English" default>
 <a href="launch.mp4">Watch the RustPDF launch film</a>
 </video>
-<button type="button" hidden><span>▶ &nbsp; Watch film · 0:45</span></button>
+<button type="button" hidden>Unmute</button>
 </section>
 <script>
 {
-  const film = document.querySelector('#film video');
-  const play = document.querySelector('#film button');
-  film.controls = false;
-  play.hidden = false;
-  function showControls() {
-    play.hidden = true;
-    film.controls = true;
-  }
-  play.addEventListener('click', () => {
-    showControls();
-    film.focus();
-    film.play().catch(() => { play.hidden = false; });
+  const player = document.querySelector('#film');
+  const film = player.querySelector('video');
+  const sound = player.querySelector('button');
+  sound.hidden = !film.muted;
+  film.addEventListener('volumechange', () => {
+    sound.hidden = !film.muted;
   });
-  film.addEventListener('play', showControls);
-  film.addEventListener('error', showControls);
+  sound.addEventListener('click', () => {
+    film.muted = false;
+    film.play().catch(() => film.focus());
+  });
+  player.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse' && film.paused && film.muted) {
+      film.play().catch(() => {}); // Native controls remain available.
+    }
+  });
 }
 </script>
 <section class="tour" aria-label="App screenshots">
