@@ -2001,12 +2001,19 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
     let content = std::fs::read_to_string(&txt_out).unwrap();
     assert!(content.contains("Hello Phase Two"));
 
-    let img_dir = dir.join("imgs");
-    let n = pdf_to_images_cancellable(&src, &img_dir, ImageExportFormat::Png, 96, None).unwrap();
-    assert_eq!(n, 3);
-    let jpg_dir = dir.join("jpgs");
-    let n2 = pdf_to_images_cancellable(&src, &jpg_dir, ImageExportFormat::Jpg, 96, None).unwrap();
-    assert_eq!(n2, 3);
+    // Page rendering uses the native Windows.Data.Pdf renderer; skip the
+    // image-export half where that renderer does not exist.
+    #[cfg(windows)]
+    {
+        let img_dir = dir.join("imgs");
+        let n =
+            pdf_to_images_cancellable(&src, &img_dir, ImageExportFormat::Png, 96, None).unwrap();
+        assert_eq!(n, 3);
+        let jpg_dir = dir.join("jpgs");
+        let n2 =
+            pdf_to_images_cancellable(&src, &jpg_dir, ImageExportFormat::Jpg, 96, None).unwrap();
+        assert_eq!(n2, 3);
+    }
 }
 
 #[test]
