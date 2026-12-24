@@ -1,7 +1,7 @@
 ; Inno Setup Script for RustPDF — Offline PDF Studio
 #define MyAppName "RustPDF"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 #define MyAppPublisher "RustPDF Open Source"
 #define MyAppExeName "rustpdf.exe"
@@ -33,6 +33,9 @@ Name: "pdfassoc"; Description: "Add 'Open with RustPDF' for .pdf files"; GroupDe
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\rustpdf.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
+
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\lucide-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\rustpdf.ico"

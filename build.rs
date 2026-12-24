@@ -73,11 +73,18 @@ fn main() {
     }
 
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
+    let version = env!("CARGO_PKG_VERSION");
+    let numeric = format!(
+        "{},{},{},0",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
     let rc_content = format!(
         r#"1 ICON "{ico_escaped}"
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION {numeric}
+PRODUCTVERSION {numeric}
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -87,11 +94,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "RustPDF"
             VALUE "FileDescription", "RustPDF - Offline PDF Studio"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "{version}"
             VALUE "InternalName", "rustpdf"
             VALUE "OriginalFilename", "rustpdf.exe"
             VALUE "ProductName", "RustPDF"
-            VALUE "ProductVersion", "0.1.0"
+            VALUE "ProductVersion", "{version}"
         END
     END
     BLOCK "VarFileInfo"
