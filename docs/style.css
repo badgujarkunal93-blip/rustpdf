@@ -118,3 +118,38 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #linux-setup p{margin-bottom:0}
 @media(max-width:800px){.changes{grid-template-columns:1fr;gap:20px}}
 @media(max-width:580px){.platform-downloads{grid-template-columns:min(100%,260px)}.quick-links a{display:inline-block}.file{gap:12px}.file small{text-align:right}}
+
+#give-star { position:relative; gap:10px; padding-inline:10px }
+#give-star svg { overflow:visible; flex:none }
+.star-rays { opacity:0 }
+@media (prefers-reduced-motion:no-preference) {
+  #support[open] #support-info { animation:star-copy 400ms 1.1s backwards }
+  #support[open] .gold-star { transform-origin:center; animation:star-flight 1.8s both }
+  #support[open] .star-rays { transform-origin:center; animation:star-burst 620ms 1.3s both }
+  #support[open] #give-star::after {
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(110deg,transparent 40%,#ffffff54,transparent 60%) 100% 0 / 300% 100%;
+    animation:star-shine 1s 1.18s both;
+  }
+  #give-star svg { transition:transform 280ms ease-out }
+  #give-star:is(:hover,:focus-visible) svg { transform:rotate(-14deg) scale(1.16) }
+}
+@keyframes star-copy { from { opacity:0 } }
+@keyframes star-flight {
+  0% { opacity:0; transform:translate(72px,-85px) rotate(-122deg) scale(.3) }
+  24% { opacity:1; transform:translate(58px,-74px) rotate(-84deg) scale(3.9) }
+  43% { transform:translate(66px,-80px) rotate(-64deg) scale(3.6); filter:drop-shadow(0 5px 4px #ffad0066) }
+  58% { transform:translate(21px,-64px) rotate(-30deg) scale(2.9) }
+  75% { transform:translateY(2px) rotate(0deg) scale(.82); filter:drop-shadow(0 0 6px #ffcf35) }
+  86% { transform:translateY(-4px) rotate(-5deg) scale(1.28) }
+  100% { transform:rotate(0deg) scale(1) }
+}
+@keyframes star-burst {
+  from { opacity:0; transform:scale(.72) }
+  25% { opacity:1 }
+  to { opacity:0; transform:scale(1.4) }
+}
+@keyframes star-shine {
+  from { background-position:100% 0 }
+  to { background-position:0 0 }
+}

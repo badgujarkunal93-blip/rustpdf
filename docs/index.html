@@ -6,7 +6,7 @@
 <title>RustPDF — Offline PDF tools for Windows and Linux</title>
 <meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows and Linux x64.">
 <link rel="icon" href="images/rustpdf.png">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
@@ -112,8 +112,23 @@ tar -xzf RustPDF-linux-x64.tar.gz -C RustPDF
 <form method="dialog"><button aria-label="Close">×</button></form>
 <div class="eyebrow" id="choice"></div>
 <h2 id="support-title">Star RustPDF?</h2>
-<p id="support-info">Your download unlocks in 10 seconds. While you wait, you can star RustPDF on GitHub. It’s optional.</p>
-<a class="button" id="give-star" href="https://github.com/badgujarkunal93-blip/rustpdf" target="_blank" rel="noopener">★ Star on GitHub ↗</a>
+<p id="support-info">A GitHub star helps others discover RustPDF. It’s optional and won’t affect your download.</p>
+<a class="button" id="give-star" href="https://github.com/badgujarkunal93-blip/rustpdf" target="_blank" rel="noopener">
+  <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#ffda63">
+    <defs>
+      <linearGradient id="star-gold" x2="25%" y2="100%">
+        <stop stop-color="#fffac2"/><stop offset=".42" stop-color="#ffdf48"/><stop offset="1" stop-color="#ff9600"/>
+      </linearGradient>
+    </defs>
+    <g class="gold-star">
+      <path fill="url(#star-gold)" stroke="#ffb521" stroke-width=".65" stroke-linejoin="round" d="M12 1 15.3 8 23 9 17.4 14.4 18.8 22 12 18.3 5.2 22 6.6 14.4 1 9 8.7 8Z"/>
+      <path fill="#fff8bd" d="M12 1V12L8.7 8 1 9 8.5 7.6Z"/>
+      <path fill="#e88000" opacity=".55" d="M12 12 23 9 17.4 14.4 18.8 22Z"/>
+    </g>
+    <path class="star-rays" stroke="#fff4bd" stroke-width="1.8" stroke-linecap="round" d="M12 -3v-4M12 27v4M-3 12h-4M27 12h4M1 1l-3 -3M23 1l3 -3M1 23l-3 3M23 23l3 3"/>
+  </svg>
+  Star on GitHub ↗
+</a>
 <a id="continue" aria-disabled="true">Download available in 10s</a>
 </dialog>
 <script defer src="release.js?v=7"></script>
