@@ -8883,6 +8883,54 @@ impl RustPdfApp {
             return;
         }
         self.sync_viewer_with_active_pdf();
+        if !self.viewer.is_fullscreen() {
+            ui_kit::tool_header(
+                ui,
+                IconKind::View,
+                "View PDF",
+                "Read the active PDF with continuous scrolling, zoom, rotation, and table of contents.",
+            );
+            ui.add_space(SP_12);
+            let path = self
+                .single_pdf
+                .clone()
+                .or_else(|| self.viewer.path().map(|p| p.to_path_buf()));
+            if let Some(path) = path {
+                let fname = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document.pdf");
+                let meta_line = if self.pending_inspect.is_some() {
+                    "Inspecting...".to_string()
+                } else if let Some(info) = &self.single_info {
+                    let enc = if info.is_encrypted {
+                        " \u{2022} Encrypted"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{} page{} \u{2022} {} \u{2022} v{}{}",
+                        info.page_count,
+                        if info.page_count == 1 { "" } else { "s" },
+                        pdf_engine::format_bytes(info.file_size_bytes),
+                        info.version,
+                        enc
+                    )
+                } else {
+                    String::new()
+                };
+                let (change, clear) = ui_kit::file_header(ui, fname, &meta_line);
+                if change {
+                    self.pick_single_pdf_async();
+                    return;
+                }
+                if clear {
+                    self.clear_single_pdf();
+                    return;
+                }
+                ui.add_space(SP_12);
+            }
+        }
         let allow_shortcuts = !self.show_shortcuts
             && !self.is_busy()
             && self.pending_overwrite.is_none()
