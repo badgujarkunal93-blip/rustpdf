@@ -1575,10 +1575,10 @@ fn m4_app_state_seams_navigation_ingest_and_validation() {
     app.ingest_paths(vec![pdf1.clone()]);
     assert!(app.status_error().is_some());
 
-    // Dropping single PDF on Home switches to Organize
+    // Dropping single PDF on Home opens View
     app.navigate_to(Tool::Home);
     app.ingest_paths(vec![pdf1.clone()]);
-    assert_eq!(app.active_tool(), Tool::Organize);
+    assert_eq!(app.active_tool(), Tool::View);
     assert_eq!(app.single_pdf(), Some(&pdf1));
 
     // Attach inspect info via seam and validate all tool guards

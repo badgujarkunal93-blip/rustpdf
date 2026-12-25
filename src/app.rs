@@ -2208,7 +2208,7 @@ impl RustPdfApp {
             }
             DialogResult::File(DialogTarget::SinglePdf, Some(f)) => {
                 if matches!(self.active_tool, Tool::Home | Tool::Settings) {
-                    self.navigate_to(Tool::Organize);
+                    self.navigate_to(Tool::View);
                 }
                 self.load_single_pdf(f);
             }
@@ -2909,7 +2909,7 @@ impl RustPdfApp {
                     }
                     self.navigate_to(Tool::Merge);
                 } else if let Some(p) = pdfs.into_iter().next() {
-                    self.navigate_to(Tool::Organize);
+                    self.navigate_to(Tool::View);
                     self.load_single_pdf(p);
                 } else if !imgs.is_empty() {
                     for p in &imgs {
@@ -3509,9 +3509,6 @@ impl eframe::App for RustPdfApp {
                     self.pick_single_pdf_async();
                 }
             } else if ctrl_o {
-                if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
-                    self.navigate_to(Tool::Organize);
-                }
                 self.pick_single_pdf_async();
             } else if ctrl_s {
                 self.trigger_active_tool_save();
@@ -5554,7 +5551,7 @@ impl RustPdfApp {
                         self.config.save();
                     }
                     if let Some(p) = open_file {
-                        self.navigate_to(Tool::Organize);
+                        self.navigate_to(Tool::View);
                         self.load_single_pdf(p);
                     }
                 });
@@ -9522,9 +9519,10 @@ fn recent_picker_and_organize_save_paths() {
         Some(input.clone()),
     ));
     finish(&mut app);
-    assert_eq!(app.active_tool, Tool::Organize);
+    assert_eq!(app.active_tool, Tool::View);
     assert_eq!(app.organize_pages.len(), 3);
     assert_eq!(app.config.recent_files.len(), 1);
+    app.navigate_to(Tool::Organize);
     app.organize_pages.swap(0, 2);
     let id = app.active_doc_request_id;
     app.handle_dialog_result(DialogResult::File(
