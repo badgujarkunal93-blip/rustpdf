@@ -1988,6 +1988,61 @@ pub(crate) fn p2_make_pdf(path: &Path, pages: u32, text: &str) {
 }
 
 #[test]
+fn selected_pages_export_preserves_order_rotation_and_selection() {
+    use crate::pdf_engine::*;
+    let dir = TempDirGuard::new("selected_export");
+    let src = dir.join("sample.pdf");
+    p2_make_pdf(&src, 4, "Selected Export");
+    let transforms = vec![
+        PageTransform {
+            original_page: 3,
+            rotation_delta: 90,
+        },
+        PageTransform {
+            original_page: 1,
+            rotation_delta: 0,
+        },
+    ];
+
+    let pdf_out = dir.join("selected.pdf");
+    let pdf_pages = transform_pages_cancellable(&src, &pdf_out, &transforms, None).unwrap();
+    assert_eq!(pdf_pages, 2);
+    assert_eq!(inspect_pdf(&pdf_out).unwrap().page_count, 2);
+
+    let txt_out = dir.join("selected.txt");
+    let (pages, chars) =
+        pdf_pages_to_text_cancellable(&src, &txt_out, &transforms, None).unwrap();
+    assert_eq!(pages, 2);
+    assert!(chars > 0);
+    let text = std::fs::read_to_string(&txt_out).unwrap();
+    let p3 = text.find("=== Page 3 ===").unwrap();
+    let p1 = text.find("=== Page 1 ===").unwrap();
+    assert!(p3 < p1, "selected order must be kept");
+    assert!(!text.contains("=== Page 2 ==="));
+    assert!(!text.contains("=== Page 4 ==="));
+
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let img_dir = dir.join("selected_imgs");
+        let exported = pdf_pages_to_images_cancellable(
+            &src,
+            &img_dir,
+            &transforms,
+            ImageExportFormat::Png,
+            96,
+            None,
+        )
+        .unwrap();
+        assert_eq!(exported, 2);
+        let rotated = image::open(img_dir.join("sample_page_003.png")).unwrap();
+        let plain = image::open(img_dir.join("sample_page_001.png")).unwrap();
+        assert!(rotated.width() > rotated.height());
+        assert!(plain.height() > plain.width());
+        assert!(!img_dir.join("sample_page_002.png").exists());
+    }
+}
+
+#[test]
 fn phase2_pdf_to_text_and_pdf_to_images() {
     use crate::pdf_engine::*;
     let dir = TempDirGuard::new("p2_convert");

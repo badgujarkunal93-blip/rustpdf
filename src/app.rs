@@ -202,6 +202,10 @@ enum DialogTarget {
     PdfToImagesDir,
     SavePdfToText,
     SaveRedact,
+    SaveSelectedPdf,
+    SelectedImagesPngDir,
+    SelectedImagesJpgDir,
+    SaveSelectedText,
     SplitOutDir,
     BatchAdd,
     BatchOutDir,
@@ -211,6 +215,14 @@ enum DialogTarget {
 enum DialogResult {
     File(DialogTarget, Option<PathBuf>),
     Files(DialogTarget, Option<Vec<PathBuf>>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectedExportAction {
+    Pdf,
+    PngImages,
+    JpgImages,
+    Text,
 }
 
 struct InspectTask {
@@ -1544,6 +1556,66 @@ impl RustPdfApp {
         });
     }
 
+    fn selected_page_transforms(&self) -> Vec<PageTransform> {
+        let mut indices: Vec<usize> = self
+            .organize_selected
+            .iter()
+            .copied()
+            .filter(|&idx| idx < self.organize_pages.len())
+            .collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .map(|idx| self.organize_pages[idx].clone())
+            .collect()
+    }
+
+    fn start_selected_export(&mut self, action: SelectedExportAction) {
+        if self.processing.is_some() || self.pending_dialog.is_some() {
+            return;
+        }
+        if self.single_pdf.is_none() {
+            self.status = StatusMessage::Error("Open a PDF before exporting pages.".into());
+            return;
+        }
+        if self.organize_selected.is_empty() {
+            self.status =
+                StatusMessage::Error("Select one or more pages to export first.".into());
+            return;
+        }
+        match action {
+            SelectedExportAction::Pdf => {
+                self.save_pdf_dialog(DialogTarget::SaveSelectedPdf, "selected.pdf");
+            }
+            SelectedExportAction::PngImages => {
+                self.pick_folder_dialog(DialogTarget::SelectedImagesPngDir);
+            }
+            SelectedExportAction::JpgImages => {
+                self.pick_folder_dialog(DialogTarget::SelectedImagesJpgDir);
+            }
+            SelectedExportAction::Text => {
+                let default_name = self
+                    .single_pdf
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .and_then(|s| s.to_str())
+                    .map(|s| format!("{}_selected.txt", s))
+                    .unwrap_or_else(|| "selected-pages.txt".to_string());
+                let initial = self.last_used_dir.clone();
+                self.open_dialog(move || {
+                    let mut d = rfd::FileDialog::new()
+                        .set_title("Export Selected Pages as Text")
+                        .set_file_name(&default_name)
+                        .add_filter("Text File", &["txt"]);
+                    if let Some(dir) = initial {
+                        d = d.set_directory(dir);
+                    }
+                    DialogResult::File(DialogTarget::SaveSelectedText, d.save_file())
+                });
+            }
+        }
+    }
+
     fn trigger_active_tool_save(&mut self) {
         let tool = self.active_tool;
         if self.processing.is_some() || self.pending_overwrite.is_some() {
@@ -2393,6 +2465,108 @@ impl RustPdfApp {
                         .map(|n| format!("Saved {} pages -> {}", n, out_work.display()))
                         .map_err(|e| e.to_string())
                     });
+                }
+            }
+            DialogResult::File(DialogTarget::SaveSelectedPdf, Some(raw_out)) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let out = Self::ensure_pdf_extension(raw_out);
+                    let out_work = out.clone();
+                    self.run_async("Exporting selected pages as PDF...", Some(out), move |cancel| {
+                        pdf_engine::transform_pages_cancellable(
+                            &input,
+                            &out_work,
+                            &ops,
+                            Some(&cancel),
+                        )
+                        .map(|n| format!("Exported {} selected pages -> {}", n, out_work.display()))
+                        .map_err(|e| e.to_string())
+                    });
+                }
+            }
+            DialogResult::File(
+                target @ (DialogTarget::SelectedImagesPngDir | DialogTarget::SelectedImagesJpgDir),
+                Some(dir),
+            ) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let format = match target {
+                        DialogTarget::SelectedImagesPngDir => {
+                            pdf_engine::ImageExportFormat::Png
+                        }
+                        _ => pdf_engine::ImageExportFormat::Jpg,
+                    };
+                    let dir_work = dir.clone();
+                    let dpi = 150;
+                    self.run_async(
+                        "Exporting selected pages as images...",
+                        Some(dir),
+                        move |cancel| {
+                            pdf_engine::pdf_pages_to_images_cancellable(
+                                &input,
+                                &dir_work,
+                                &ops,
+                                format,
+                                dpi,
+                                Some(&cancel),
+                            )
+                            .map(|n| {
+                                format!(
+                                    "Exported {} selected pages as {} images -> {}",
+                                    n,
+                                    format.ext(),
+                                    dir_work.display()
+                                )
+                            })
+                            .map_err(|e| e.to_string())
+                        },
+                    );
+                }
+            }
+            DialogResult::File(DialogTarget::SaveSelectedText, Some(raw_out)) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let mut out = raw_out;
+                    if out.extension().is_none() {
+                        out.set_extension("txt");
+                    }
+                    let out_work = out.clone();
+                    self.run_async(
+                        "Extracting text from selected pages...",
+                        Some(out),
+                        move |cancel| {
+                            pdf_engine::pdf_pages_to_text_cancellable(
+                                &input,
+                                &out_work,
+                                &ops,
+                                Some(&cancel),
+                            )
+                            .map(|(pages, chars)| {
+                                format!(
+                                    "Exported text from {} selected pages ({} chars) -> {}",
+                                    pages,
+                                    chars,
+                                    out_work.display()
+                                )
+                            })
+                            .map_err(|e| e.to_string())
+                        },
+                    );
                 }
             }
             DialogResult::File(DialogTarget::SaveRotate, Some(raw_out)) => {
@@ -6474,6 +6648,7 @@ impl RustPdfApp {
                     let mut bulk_del = false;
                     let mut do_undo = false;
                     let mut do_redo = false;
+                    let mut export_action: Option<SelectedExportAction> = None;
 
                     crate::ui_kit::toolbar(ui, |ui| {
                         let all = sel_count > 0 && sel_count == self.organize_pages.len();
@@ -6555,7 +6730,9 @@ impl RustPdfApp {
                         });
                     });
 
-                    if do_undo {
+                    if let Some(act) = export_action {
+                        self.start_selected_export(act);
+                    } else if do_undo {
                         if let Some(prev) = self.organize_undo.pop() {
                             self.organize_redo.push(self.organize_pages.clone());
                             self.organize_pages = prev;
@@ -6768,6 +6945,33 @@ impl RustPdfApp {
                             self.status = StatusMessage::Error(
                                 "Cannot delete the last remaining page.".into(),
                             );
+                            ui.menu_button("Export", |ui| {
+                                if ui
+                                    .button("Export Selected Pages as PDF")
+                                    .on_hover_text("Save the selected pages in their current order as a new PDF")
+                                    .clicked()
+                                {
+                                    export_action = Some(SelectedExportAction::Pdf);
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                ui.menu_button("Other formats", |ui| {
+                                    if ui.button("Images (PNG)").clicked() {
+                                        export_action = Some(SelectedExportAction::PngImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Images (JPG)").clicked() {
+                                        export_action = Some(SelectedExportAction::JpgImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Text (.txt)").clicked() {
+                                        export_action = Some(SelectedExportAction::Text);
+                                        ui.close_menu();
+                                    }
+                                });
+                            })
+                            .response
+                            .on_hover_text("Export selected pages");
                         }
                     }
                 },
