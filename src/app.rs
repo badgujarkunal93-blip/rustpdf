@@ -31,6 +31,54 @@ fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
     result
 }
 
+/// Move either one page or the whole selected group to the hovered tile.
+/// Returns the new index of the first moved page, or `None` when the drop is a no-op.
+fn reorder_organize_pages(
+    pages: &mut Vec<PageTransform>,
+    selected: &mut HashSet<usize>,
+    dragged: usize,
+    target: usize,
+) -> Option<usize> {
+    if dragged >= pages.len() || target >= pages.len() || dragged == target {
+        return None;
+    }
+    let mut moving: Vec<usize> = if selected.contains(&dragged) {
+        selected
+            .iter()
+            .copied()
+            .filter(|&idx| idx < pages.len())
+            .collect()
+    } else {
+        vec![dragged]
+    };
+    if moving.is_empty() {
+        moving.push(dragged);
+    }
+    moving.sort_unstable();
+    if moving.contains(&target) {
+        return None;
+    }
+    let removed_before_target = moving.iter().filter(|&&idx| idx < target).count();
+    let insert_at = if target > dragged {
+        target - removed_before_target + 1
+    } else {
+        target - removed_before_target
+    };
+    let moved_items: Vec<PageTransform> = moving.iter().map(|&idx| pages[idx].clone()).collect();
+    for &idx in moving.iter().rev() {
+        pages.remove(idx);
+    }
+    let insert_at = insert_at.min(pages.len());
+    for (offset, item) in moved_items.into_iter().enumerate() {
+        pages.insert(insert_at + offset, item);
+    }
+    selected.clear();
+    for offset in 0..moving.len() {
+        selected.insert(insert_at + offset);
+    }
+    Some(insert_at)
+}
+
 #[derive(Debug, Clone)]
 struct CachedFileMeta {
     exists: bool,
@@ -6596,7 +6644,11 @@ impl RustPdfApp {
                                             let tex = self.lazy_page_tex(tex_idx, thumb_px);
                                             let selected = self.organize_selected.contains(&i)
                                                 || (self.organize_selected.is_empty() && self.preview_page_idx == i);
-                                            let is_dragging = self.organize_drag_idx == Some(i);
+                                            let is_dragging = self.organize_drag_idx == Some(i)
+                                                || (self.organize_selected.contains(&i)
+                                                    && self
+                                                        .organize_drag_idx
+                                                        .is_some_and(|d| self.organize_selected.contains(&d)));
 
                                             let out = ui_kit::thumbnail_tile(
                                                 ui,
@@ -6682,15 +6734,22 @@ impl RustPdfApp {
                         }
                         self.preview_page_idx = ci;
                     }
-                    if let Some((from, to)) = drag_move.filter(|(from, _)| *from < self.organize_pages.len()) {
-                        self.push_organize_undo();
-                        let item = self.organize_pages.remove(from);
-                        let insert_at = to.min(self.organize_pages.len());
-                        self.organize_pages.insert(insert_at, item);
-                        self.preview_page_idx = insert_at;
-                        self.organize_selected.clear();
-                        self.organize_selected.insert(insert_at);
-                        self.organize_last_anchor = Some(insert_at);
+                    if let Some((from, to)) = drag_move {
+                        let before = self.organize_pages.clone();
+                        if let Some(insert_at) = reorder_organize_pages(
+                            &mut self.organize_pages,
+                            &mut self.organize_selected,
+                            from,
+                            to,
+                        ) {
+                            self.organize_undo.push(before);
+                            if self.organize_undo.len() > 50 {
+                                self.organize_undo.remove(0);
+                            }
+                            self.organize_redo.clear();
+                            self.preview_page_idx = insert_at;
+                            self.organize_last_anchor = Some(insert_at);
+                        }
                     } else if let Some((i, d)) = rot_delta {
                         self.push_organize_undo();
                         self.preview_page_idx = i;
@@ -9492,6 +9551,42 @@ fn tool_layouts_fit_workspace() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[cfg(test)]
+#[test]
+fn organize_group_drag_moves_all_selected_pages() {
+    let make = |n: usize| -> Vec<PageTransform> {
+        (1..=n)
+            .map(|p| PageTransform {
+                original_page: p as u32,
+                rotation_delta: 0,
+            })
+            .collect()
+    };
+    let order = |pages: &[PageTransform]| -> Vec<u32> {
+        pages.iter().map(|p| p.original_page).collect()
+    };
+
+    let mut pages = make(5);
+    let mut selected: HashSet<usize> = [1, 3].into_iter().collect();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut selected, 1, 4), Some(3));
+    assert_eq!(order(&pages), vec![1, 3, 5, 2, 4]);
+    let mut sel: Vec<usize> = selected.iter().copied().collect();
+    sel.sort_unstable();
+    assert_eq!(sel, vec![3, 4]);
+
+    let before = order(&pages);
+    let mut inside = selected.clone();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut inside, 3, 4), None);
+    assert_eq!(order(&pages), before);
+    assert_eq!(inside, selected);
+
+    let mut single_sel: HashSet<usize> = [0, 2].into_iter().collect();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut single_sel, 1, 0), Some(0));
+    assert_eq!(order(&pages), vec![3, 1, 5, 2, 4]);
+    assert_eq!(single_sel, HashSet::from([0]));
+    assert_eq!(reorder_organize_pages(&mut pages, &mut single_sel, 0, 0), None);
 }
 
 #[cfg(test)]
