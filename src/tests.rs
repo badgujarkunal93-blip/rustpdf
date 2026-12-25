@@ -2234,6 +2234,9 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
     cfg.preview_quality = PreviewQuality::High;
     cfg.enable_local_log = false;
     cfg.first_run_dismissed = true;
+    cfg.expanded_categories = vec!["Convert".into(), "Security".into()];
+    cfg.favorites_expanded = true;
+    cfg.recent_expanded = false;
     cfg.window_width = 1280.0;
     cfg.window_height = 800.0;
     cfg.default_output_dir = Some(PathBuf::from(r"C:\Temp\Out"));
@@ -2247,6 +2250,12 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
     assert_eq!(parsed.preview_quality, PreviewQuality::High);
     assert!(!parsed.enable_local_log);
     assert!(parsed.first_run_dismissed);
+    assert_eq!(
+        parsed.expanded_categories,
+        vec!["Convert".to_string(), "Security".to_string()]
+    );
+    assert!(parsed.favorites_expanded);
+    assert!(!parsed.recent_expanded);
     assert_eq!(parsed.window_width, 1280.0);
     assert_eq!(parsed.window_height, 800.0);
     assert_eq!(

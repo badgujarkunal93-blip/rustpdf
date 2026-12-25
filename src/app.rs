@@ -583,7 +583,7 @@ pub struct RustPdfApp {
     file_meta_pending: HashSet<PathBuf>,
     file_meta_tx: mpsc::Sender<(PathBuf, CachedFileMeta)>,
     file_meta_rx: mpsc::Receiver<(PathBuf, CachedFileMeta)>,
-    pending_overwrite: Option<(DialogTarget, PathBuf)>,
+    pending_overwrite: Option<DialogResult>,
     pending_clear_queue: Option<ClearQueueKind>,
     last_window_size: Option<[f32; 2]>,
     window_size_dirty_at: Option<Instant>,
@@ -1638,8 +1638,10 @@ impl RustPdfApp {
         match tool {
             Tool::Organize => {
                 if let Some(path) = self.single_pdf.clone() {
-                    self.pending_overwrite =
-                        Some((DialogTarget::SaveOriginal(self.active_doc_request_id), path));
+                    self.handle_dialog_result(DialogResult::File(
+                        DialogTarget::SaveOriginal(self.active_doc_request_id),
+                        Some(path),
+                    ));
                 }
             }
             Tool::Merge => self.save_pdf_dialog(DialogTarget::SaveMerge, "merged.pdf"),
@@ -1806,6 +1808,7 @@ impl RustPdfApp {
         self.active_doc_request_id = self.next_request_id;
         self.pending_inspect = None;
         self.pending_preview = None;
+        self.pending_overwrite = None;
         self.single_pdf = None;
         self.single_info = None;
         self.organize_pages.clear();
@@ -2207,13 +2210,21 @@ impl RustPdfApp {
         }
     }
 
-    fn dialog_is_save_pdf(target: &DialogTarget) -> bool {
+    fn is_text_output_file_target(target: &DialogTarget) -> bool {
+        matches!(
+            target,
+            DialogTarget::SavePdfToText | DialogTarget::SaveSelectedText
+        )
+    }
+
+    fn is_output_file_target(target: &DialogTarget) -> bool {
         matches!(
             target,
             DialogTarget::SaveSplit
                 | DialogTarget::SaveMerge
                 | DialogTarget::SaveCompress
                 | DialogTarget::SaveOrganize(_)
+                | DialogTarget::SaveOriginal(_)
                 | DialogTarget::SaveRotate
                 | DialogTarget::SaveRemove
                 | DialogTarget::SaveExtract
@@ -2234,8 +2245,34 @@ impl RustPdfApp {
                 | DialogTarget::SaveUnlock
                 | DialogTarget::SaveRepair
                 | DialogTarget::SaveWebOpt
+                | DialogTarget::SavePdfToText
                 | DialogTarget::SaveRedact
+                | DialogTarget::SaveSelectedPdf
+                | DialogTarget::SaveSelectedText
         )
+    }
+
+    fn needs_overwrite_confirmation(&self, res: &DialogResult) -> bool {
+        if !self.config.ask_before_overwrite {
+            return false;
+        }
+        if let DialogResult::File(target, Some(path)) = res {
+            if !Self::is_output_file_target(target) {
+                return false;
+            }
+            let out_path = if Self::is_text_output_file_target(target) {
+                if path.extension().is_none() {
+                    path.with_extension("txt")
+                } else {
+                    path.clone()
+                }
+            } else {
+                Self::ensure_pdf_extension(path.clone())
+            };
+            out_path.exists()
+        } else {
+            false
+        }
     }
 
     fn handle_dialog_result(&mut self, res: DialogResult) {
@@ -2249,45 +2286,11 @@ impl RustPdfApp {
                     StatusMessage::Error("Choose a different filename to save a copy.".into());
                 return;
             }
-            if self.config.ask_before_overwrite
-                && Self::dialog_is_save_pdf(target)
-                && self.pending_overwrite.is_none()
-            {
-                let out = Self::ensure_pdf_extension(p.clone());
-                if out.exists() {
-                    let cloned_target = match target {
-                        DialogTarget::SaveSplit => DialogTarget::SaveSplit,
-                        DialogTarget::SaveMerge => DialogTarget::SaveMerge,
-                        DialogTarget::SaveCompress => DialogTarget::SaveCompress,
-                        DialogTarget::SaveOrganize(id) => DialogTarget::SaveOrganize(*id),
-                        DialogTarget::SaveRotate => DialogTarget::SaveRotate,
-                        DialogTarget::SaveRemove => DialogTarget::SaveRemove,
-                        DialogTarget::SaveExtract => DialogTarget::SaveExtract,
-                        DialogTarget::SaveSort => DialogTarget::SaveSort,
-                        DialogTarget::SaveImagesToPdf => DialogTarget::SaveImagesToPdf,
-                        DialogTarget::SaveWatermark => DialogTarget::SaveWatermark,
-                        DialogTarget::SavePageNumbers => DialogTarget::SavePageNumbers,
-                        DialogTarget::SaveOverlay => DialogTarget::SaveOverlay,
-                        DialogTarget::SaveSign => DialogTarget::SaveSign,
-                        DialogTarget::SaveCrop => DialogTarget::SaveCrop,
-                        DialogTarget::SaveNup => DialogTarget::SaveNup,
-                        DialogTarget::SavePageSize => DialogTarget::SavePageSize,
-                        DialogTarget::SaveFlatten => DialogTarget::SaveFlatten,
-                        DialogTarget::SaveRemoveMeta => DialogTarget::SaveRemoveMeta,
-                        DialogTarget::SaveEditMeta => DialogTarget::SaveEditMeta,
-                        DialogTarget::SaveBookmarks => DialogTarget::SaveBookmarks,
-                        DialogTarget::SaveProtect => DialogTarget::SaveProtect,
-                        DialogTarget::SaveUnlock => DialogTarget::SaveUnlock,
-                        DialogTarget::SaveRepair => DialogTarget::SaveRepair,
-                        DialogTarget::SaveWebOpt => DialogTarget::SaveWebOpt,
-                        DialogTarget::SaveRedact => DialogTarget::SaveRedact,
-                        _ => unreachable!(),
-                    };
-                    self.pending_overwrite = Some((cloned_target, out));
-                    return;
-                }
-            }
             self.note_used_dir(p);
+        }
+        if self.needs_overwrite_confirmation(&res) {
+            self.pending_overwrite = Some(res);
+            return;
         }
         self.execute_dialog_result(res);
     }
@@ -4357,27 +4360,55 @@ impl eframe::App for RustPdfApp {
             }
         }
 
-        // 7. Overwrite Confirmation Dialog (when ask_before_overwrite is enabled)
-        if let Some((target, out_path)) = self.pending_overwrite.take() {
-            let fname = out_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file.pdf")
-                .to_string();
-            match ui_kit::confirm_dialog(
-                ctx,
-                "confirm_overwrite_modal",
-                "Overwrite existing file?",
-                &format!("'{}' already exists. Do you want to replace it?", fname),
-                "Overwrite",
-                true,
-            ) {
-                ui_kit::ConfirmOutcome::Confirmed => {
-                    self.execute_dialog_result(DialogResult::File(target, Some(out_path)));
-                }
-                ui_kit::ConfirmOutcome::Cancelled => {}
-                ui_kit::ConfirmOutcome::None => {
-                    self.pending_overwrite = Some((target, out_path));
+        // 7. File Overwrite Confirmation
+        if let Some(res) = self.pending_overwrite.take() {
+            let path = match &res {
+                DialogResult::File(_, Some(path)) => path.clone(),
+                _ => PathBuf::new(),
+            };
+            if path.as_os_str().is_empty() {
+                self.pending_overwrite = Some(res);
+            } else {
+                let fname = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("file.pdf")
+                    .to_string();
+                let is_original =
+                    matches!(&res, DialogResult::File(DialogTarget::SaveOriginal(_), _));
+                let title = if is_original {
+                    "Replace original PDF?"
+                } else {
+                    "Overwrite existing file?"
+                };
+                let detail = if is_original {
+                    format!(
+                        "'{}' already exists. Organize will overwrite it with the current page order and rotations.",
+                        fname
+                    )
+                } else {
+                    format!("'{}' already exists. Continue and replace it?", fname)
+                };
+                let action = if is_original {
+                    "Replace original"
+                } else {
+                    "Overwrite"
+                };
+                match ui_kit::confirm_dialog(
+                    ctx,
+                    "confirm_overwrite_modal",
+                    title,
+                    &detail,
+                    action,
+                    true,
+                ) {
+                    ui_kit::ConfirmOutcome::Confirmed => {
+                        self.execute_dialog_result(res);
+                    }
+                    ui_kit::ConfirmOutcome::Cancelled => {}
+                    ui_kit::ConfirmOutcome::None => {
+                        self.pending_overwrite = Some(res);
+                    }
                 }
             }
         }
@@ -6759,6 +6790,33 @@ impl RustPdfApp {
                                 true,
                                 true,
                             );
+                            ui.menu_button("Export", |ui| {
+                                if ui
+                                    .button("Export Selected Pages as PDF")
+                                    .on_hover_text("Save the selected pages in their current order as a new PDF")
+                                    .clicked()
+                                {
+                                    export_action = Some(SelectedExportAction::Pdf);
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                ui.menu_button("Other formats", |ui| {
+                                    if ui.button("Images (PNG)").clicked() {
+                                        export_action = Some(SelectedExportAction::PngImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Images (JPG)").clicked() {
+                                        export_action = Some(SelectedExportAction::JpgImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Text (.txt)").clicked() {
+                                        export_action = Some(SelectedExportAction::Text);
+                                        ui.close_menu();
+                                    }
+                                });
+                            })
+                            .response
+                            .on_hover_text("Export selected pages");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             do_redo =
@@ -6983,33 +7041,6 @@ impl RustPdfApp {
                             self.status = StatusMessage::Error(
                                 "Cannot delete the last remaining page.".into(),
                             );
-                            ui.menu_button("Export", |ui| {
-                                if ui
-                                    .button("Export Selected Pages as PDF")
-                                    .on_hover_text("Save the selected pages in their current order as a new PDF")
-                                    .clicked()
-                                {
-                                    export_action = Some(SelectedExportAction::Pdf);
-                                    ui.close_menu();
-                                }
-                                ui.separator();
-                                ui.menu_button("Other formats", |ui| {
-                                    if ui.button("Images (PNG)").clicked() {
-                                        export_action = Some(SelectedExportAction::PngImages);
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("Images (JPG)").clicked() {
-                                        export_action = Some(SelectedExportAction::JpgImages);
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("Text (.txt)").clicked() {
-                                        export_action = Some(SelectedExportAction::Text);
-                                        ui.close_menu();
-                                    }
-                                });
-                            })
-                            .response
-                            .on_hover_text("Export selected pages");
                         }
                     }
                 },
@@ -9846,7 +9877,6 @@ fn recent_picker_and_organize_save_paths() {
     let original = std::fs::read(&input).unwrap();
     let mut app = RustPdfApp::default();
     app.config.recent_files = vec![input.clone()];
-    app.config.ask_before_overwrite = false;
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SinglePdf,
         Some(input.clone()),
@@ -9862,7 +9892,7 @@ fn recent_picker_and_organize_save_paths() {
         DialogTarget::SaveOrganize(id),
         Some(input.clone()),
     ));
-    assert!(app.processing.is_none() && app.pending_overwrite.is_none());
+    assert!(app.processing.is_none());
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SaveOrganize(id),
         Some(copy.clone()),
@@ -9877,10 +9907,48 @@ fn recent_picker_and_organize_save_paths() {
     };
     assert!(first_page(&copy).contains("Original 3"));
     app.trigger_active_tool_save();
-    let (target, path) = app.pending_overwrite.take().unwrap();
+    let pending = app.pending_overwrite.take().unwrap();
     assert!(std::fs::read(&input).unwrap() == original);
-    app.execute_dialog_result(DialogResult::File(target, Some(path)));
+    app.execute_dialog_result(pending);
     finish(&mut app);
+    assert!(matches!(app.status, StatusMessage::Success(_)));
+    assert!(std::fs::read(&input).unwrap() != original);
     assert!(first_page(&input).contains("Original 3"));
     assert_eq!(app.organize_pages[0].original_page, 1);
+}
+
+#[cfg(test)]
+#[test]
+fn existing_output_files_require_confirmation() {
+    let dir = crate::tests::TempDirGuard::new("overwrite_guard");
+    let pdf_out = dir.join("existing.pdf");
+    let txt_out = dir.join("existing.txt");
+    std::fs::write(&pdf_out, b"old pdf").unwrap();
+    std::fs::write(&txt_out, b"old text").unwrap();
+
+    let mut app = RustPdfApp::default();
+    assert!(app.config.ask_before_overwrite);
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveCompress,
+        Some(pdf_out.clone()),
+    ));
+    assert!(app.pending_overwrite.is_some());
+    assert_eq!(std::fs::read(&pdf_out).unwrap(), b"old pdf");
+
+    app.pending_overwrite = None;
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedText,
+        Some(txt_out.clone()),
+    ));
+    assert!(app.pending_overwrite.is_some());
+    assert_eq!(std::fs::read(&txt_out).unwrap(), b"old text");
+
+    app.pending_overwrite = None;
+    app.config.ask_before_overwrite = false;
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveCompress,
+        Some(dir.join("disabled.pdf")),
+    ));
+    assert!(app.pending_overwrite.is_none());
 }
