@@ -1,7 +1,7 @@
 use crate::icons::LibraryIcon;
 use crate::icons::{self, IconKind, UiIcon};
 use crate::pdf_engine::{self, Bookmark, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo, PdfMetadata, SortMode};
-use crate::theme::{self, SP_12, SP_16, SP_20, SP_24, SP_28, SP_32, SP_4, SP_8};
+use crate::theme::{self, SP_12, SP_16, SP_24, SP_28, SP_32, SP_4, SP_8};
 use crate::ui_kit::{self, ToastKind};
 use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
@@ -4517,6 +4517,9 @@ impl eframe::App for RustPdfApp {
                 t.text_secondary,
             );
         }
+
+        // 11. Floating dismissible status notification (save completion, errors, info)
+        self.ui_status_overlay(ctx);
     }
 }
 
@@ -4596,16 +4599,12 @@ impl RustPdfApp {
                     ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(right_w);
                     right_fn(self, ui, right_w);
-                    ui.add_space(12.0);
-                    self.ui_status_banner(ui, right_w);
                 });
             });
         } else {
             left_fn(self, ui, avail_w);
             ui.add_space(SP_12);
             right_fn(self, ui, avail_w);
-            ui.add_space(12.0);
-            self.ui_status_banner(ui, avail_w);
         }
     }
 
@@ -5435,99 +5434,152 @@ impl RustPdfApp {
         }
     }
 
-    fn ui_status_banner(&mut self, ui: &mut egui::Ui, _width: f32) {
+    fn ui_status_overlay(&mut self, ctx: &egui::Context) {
+        let status = self.status.clone();
+        if matches!(status, StatusMessage::Idle) {
+            return;
+        }
+        let t = theme::tokens(ctx);
+        let screen = ctx.screen_rect();
+        let width = (screen.width() * 0.36).clamp(310.0, 440.0);
+        let out_path = self.last_output_path.clone();
         let mut clear_status = false;
         let mut jump_repair = false;
-        match self.status.clone() {
-            StatusMessage::Idle => {}
-            StatusMessage::Info(msg) => {
-                ui_kit::status_banner(ui, ToastKind::Info, &msg, "", |ui| {
-                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                        clear_status = true;
-                    }
-                });
-            }
-            StatusMessage::Success(msg) => {
-                let out_path = self.last_output_path.clone();
-                ui_kit::status_banner(ui, ToastKind::Success, "Done", &msg, |ui| {
-                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                        clear_status = true;
-                    }
-                    if let Some(ref p) = out_path {
-                        if ui_kit::secondary_button(ui, "Open Folder", true).clicked() {
-                            #[cfg(windows)]
-                            {
-                                if p.is_dir() {
-                                    let _ =
-                                        std::process::Command::new("explorer.exe").arg(p).spawn();
-                                } else {
-                                    let _ = std::process::Command::new("explorer.exe")
-                                        .arg(format!("/select,{}", p.display()))
-                                        .spawn();
-                                }
-                            }
-                            #[cfg(not(windows))]
-                            {
-                                let dir = if p.is_dir() {
-                                    p.as_path()
-                                } else {
-                                    p.parent().unwrap_or(p.as_path())
-                                };
-                                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-                            }
-                        }
-                        if !p.is_dir()
-                            && ui_kit::primary_button(ui, "Open File", true, false).clicked()
-                        {
-                            #[cfg(windows)]
-                            {
-                                let _ = std::process::Command::new("cmd")
-                                    .args(["/C", "start", "", &p.to_string_lossy()])
-                                    .spawn();
-                            }
-                            #[cfg(not(windows))]
-                            {
-                                let _ = std::process::Command::new("xdg-open").arg(p).spawn();
-                            }
-                        }
-                    }
-                });
-            }
-            StatusMessage::Error(err) => {
-                let friendly = crate::config::friendly_error_message(&err);
-                let is_corrupt = {
-                    let l = err.to_ascii_lowercase();
-                    l.contains("corrupt")
-                        || l.contains("xref")
-                        || l.contains("trailer")
-                        || l.contains("malformed")
-                        || l.contains("eof")
-                };
-                if self.last_error_raw.as_deref() != Some(err.as_str()) {
-                    crate::config::append_log(self.config.enable_local_log, "ERROR", &err);
-                    self.last_error_raw = Some(err.clone());
-                }
-                ui_kit::status_banner(
-                    ui,
-                    ToastKind::Error,
-                    "Something went wrong",
-                    &friendly,
-                    |ui| {
-                        if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                            clear_status = true;
-                        }
-                        if ui_kit::secondary_button(ui, "Copy details", true).clicked() {
-                            ui.ctx().copy_text(err.clone());
-                        }
-                        if is_corrupt
-                            && ui_kit::primary_button(ui, "Open Repair PDF", true, false).clicked()
-                        {
-                            jump_repair = true;
-                        }
-                    },
-                );
+
+        if let StatusMessage::Error(err) = &self.status {
+            if self.last_error_raw.as_deref() != Some(err.as_str()) {
+                crate::config::append_log(self.config.enable_local_log, "ERROR", err);
+                self.last_error_raw = Some(err.clone());
             }
         }
+
+        egui::Area::new(egui::Id::new("status_notification_overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, -20.0))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(t.surface)
+                    .stroke(t.hairline())
+                    .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
+                    .shadow(t.shadow_modal())
+                    .inner_margin(Margin::same(SP_8 as i8))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        match &status {
+                            StatusMessage::Idle => {}
+                            StatusMessage::Info(msg) => {
+                                ui_kit::status_banner(ui, ToastKind::Info, msg, "", |ui| {
+                                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
+                                        clear_status = true;
+                                    }
+                                });
+                            }
+                            StatusMessage::Success(msg) => {
+                                ui_kit::status_banner(ui, ToastKind::Success, "Done", msg, |ui| {
+                                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
+                                        clear_status = true;
+                                    }
+                                    if let Some(ref p) = out_path {
+                                        if ui_kit::secondary_button(ui, "Open Folder", true)
+                                            .clicked()
+                                        {
+                                            #[cfg(windows)]
+                                            {
+                                                if p.is_dir() {
+                                                    let _ = std::process::Command::new(
+                                                        "explorer.exe",
+                                                    )
+                                                    .arg(p)
+                                                    .spawn();
+                                                } else {
+                                                    let _ = std::process::Command::new(
+                                                        "explorer.exe",
+                                                    )
+                                                    .arg(format!("/select,{}", p.display()))
+                                                    .spawn();
+                                                }
+                                            }
+                                            #[cfg(not(windows))]
+                                            {
+                                                let dir = if p.is_dir() {
+                                                    p.as_path()
+                                                } else {
+                                                    p.parent().unwrap_or(p.as_path())
+                                                };
+                                                let _ = std::process::Command::new("xdg-open")
+                                                    .arg(dir)
+                                                    .spawn();
+                                            }
+                                        }
+                                        if !p.is_dir()
+                                            && ui_kit::primary_button(ui, "Open File", true, false)
+                                                .clicked()
+                                        {
+                                            #[cfg(windows)]
+                                            {
+                                                let _ = std::process::Command::new("cmd")
+                                                    .args([
+                                                        "/C",
+                                                        "start",
+                                                        "",
+                                                        &p.to_string_lossy(),
+                                                    ])
+                                                    .spawn();
+                                            }
+                                            #[cfg(not(windows))]
+                                            {
+                                                let _ = std::process::Command::new("xdg-open")
+                                                    .arg(p)
+                                                    .spawn();
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            StatusMessage::Error(err) => {
+                                let friendly = crate::config::friendly_error_message(err);
+                                let is_corrupt = {
+                                    let l = err.to_ascii_lowercase();
+                                    l.contains("corrupt")
+                                        || l.contains("xref")
+                                        || l.contains("trailer")
+                                        || l.contains("malformed")
+                                        || l.contains("eof")
+                                };
+                                ui_kit::status_banner(
+                                    ui,
+                                    ToastKind::Error,
+                                    "Something went wrong",
+                                    &friendly,
+                                    |ui| {
+                                        if ui_kit::ghost_button(ui, "Dismiss", false, true)
+                                            .clicked()
+                                        {
+                                            clear_status = true;
+                                        }
+                                        if ui_kit::secondary_button(ui, "Copy details", true)
+                                            .clicked()
+                                        {
+                                            ui.ctx().copy_text(err.clone());
+                                        }
+                                        if is_corrupt
+                                            && ui_kit::primary_button(
+                                                ui,
+                                                "Open Repair PDF",
+                                                true,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            jump_repair = true;
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    });
+            });
+
         if jump_repair {
             self.navigate_to(Tool::Repair);
         }
@@ -5606,11 +5658,6 @@ impl RustPdfApp {
     fn ui_home(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
         let avail_w = ui.available_width();
-
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, avail_w);
-            ui.add_space(SP_20);
-        }
 
         let q = self.search_query.trim().to_ascii_lowercase();
         let dashboard = q.is_empty() && self.home_filter == HomeFilter::All;
@@ -5909,10 +5956,6 @@ impl RustPdfApp {
             "Combine multiple PDFs into one document.",
         );
         ui.add_space(SP_16);
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(SP_12);
-        }
 
         let files_snapshot = self.merge_files.clone();
         for p in &files_snapshot {
@@ -6603,11 +6646,6 @@ impl RustPdfApp {
             return;
         }
         ui.add_space(crate::theme::SP_12);
-
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(crate::theme::SP_12);
-        }
 
         // Spacebar large preview modal for selected page
         let space_pressed =
@@ -8484,10 +8522,6 @@ impl RustPdfApp {
             "Run the same PDF task on multiple files at once.",
         );
         ui.add_space(SP_16);
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(SP_12);
-        }
 
         // Tool selector bar matching reference
         let batch_tools = [
