@@ -1231,7 +1231,6 @@ pub enum LibraryIcon {
     Optimize,
     Security,
     Batch,
-    Settings,
 }
 
 pub fn paint_library(
@@ -1282,7 +1281,6 @@ pub fn paint_library(
         LibraryIcon::Optimize => '\u{e299}',                 // sliders-horizontal
         LibraryIcon::Security => '\u{e1fe}',                 // shield-check
         LibraryIcon::Batch => '\u{e52d}',                    // layers
-        LibraryIcon::Settings => '\u{e244}',                 // settings-2
     };
     let font = egui::FontId::new(size, egui::FontFamily::Name("lucide".into()));
     p.text(

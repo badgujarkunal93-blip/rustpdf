@@ -139,6 +139,9 @@ pub struct AppConfig {
     pub enable_local_log: bool,
     pub first_run_dismissed: bool,
     pub quick_open_hotkey: QuickOpenHotkey,
+    pub expanded_categories: Vec<String>,
+    pub favorites_expanded: bool,
+    pub recent_expanded: bool,
     pub favorites: Vec<String>,
     pub recent_tools: Vec<String>,
     pub recent_files: Vec<PathBuf>,
@@ -157,6 +160,9 @@ impl Default for AppConfig {
             enable_local_log: true,
             first_run_dismissed: false,
             quick_open_hotkey: QuickOpenHotkey::Off,
+            expanded_categories: vec!["Organize".into()],
+            favorites_expanded: false,
+            recent_expanded: false,
             favorites: vec![
                 "Merge".into(),
                 "Compress".into(),
@@ -374,6 +380,25 @@ impl AppConfig {
             "  \"quick_open_hotkey\": \"{}\",\n",
             self.quick_open_hotkey.as_str()
         ));
+
+        let expanded_cats: Vec<String> = self
+            .expanded_categories
+            .iter()
+            .map(|v| format!("\"{}\"", json_escape(v)))
+            .collect();
+        s.push_str(&format!(
+            "  \"expanded_categories\": [{}],\n",
+            expanded_cats.join(", ")
+        ));
+        s.push_str(&format!(
+            "  \"favorites_expanded\": {},\n",
+            self.favorites_expanded
+        ));
+        s.push_str(&format!(
+            "  \"recent_expanded\": {},\n",
+            self.recent_expanded
+        ));
+
         s.push_str(&format!("  \"window_width\": {:.1},\n", self.window_width));
         s.push_str(&format!(
             "  \"window_height\": {:.1},\n",
@@ -444,6 +469,16 @@ impl AppConfig {
         }
         if let Some(v) = find_json_value(src, "quick_open_hotkey").and_then(parse_json_string) {
             cfg.quick_open_hotkey = QuickOpenHotkey::from_str(&v);
+        }
+        if let Some(v) = find_json_value(src, "expanded_categories").and_then(parse_json_string_array)
+        {
+            cfg.expanded_categories = v;
+        }
+        if let Some(v) = find_json_value(src, "favorites_expanded").and_then(parse_json_bool) {
+            cfg.favorites_expanded = v;
+        }
+        if let Some(v) = find_json_value(src, "recent_expanded").and_then(parse_json_bool) {
+            cfg.recent_expanded = v;
         }
         if let Some(v) = find_json_value(src, "window_width").and_then(parse_json_f32) {
             cfg.window_width = v.clamp(960.0, 4096.0);

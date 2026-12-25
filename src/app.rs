@@ -211,6 +211,24 @@ impl Category {
         )
     }
 
+    fn key(self) -> &'static str {
+        match self {
+            Self::Organize => "Organize",
+            Self::Convert => "Convert",
+            Self::Optimize => "Optimize",
+            Self::Security => "Security",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "organize" => Some(Self::Organize),
+            "convert" => Some(Self::Convert),
+            "optimize" => Some(Self::Optimize),
+            "security" => Some(Self::Security),
+            _ => None,
+        }
+    }
 }
 
 struct ToolCardMeta {
@@ -476,6 +494,9 @@ pub struct RustPdfApp {
     history_forward: Vec<Tool>,
     recent_tools: Vec<Tool>,
     favorites: HashSet<Tool>,
+    expanded_categories: HashSet<Category>,
+    favorites_expanded: bool,
+    recent_expanded: bool,
     search_query: String,
     home_filter: HomeFilter,
     status: StatusMessage,
@@ -655,6 +676,9 @@ impl Default for RustPdfApp {
         favorites.insert(Tool::Split);
         favorites.insert(Tool::ImagesToPdf);
 
+        let mut expanded_categories = HashSet::new();
+        expanded_categories.insert(Category::Organize);
+
         let (thumb_tx, thumb_rx) = mpsc::channel();
         let (lazy_preview_tx, lazy_preview_rx) = mpsc::channel();
         let (file_meta_tx, file_meta_rx) = mpsc::channel();
@@ -664,6 +688,9 @@ impl Default for RustPdfApp {
             history_forward: Vec::new(),
             recent_tools: Vec::new(),
             favorites,
+            expanded_categories,
+            favorites_expanded: false,
+            recent_expanded: false,
             search_query: String::new(),
             home_filter: HomeFilter::All,
             status: StatusMessage::Idle,
@@ -799,6 +826,131 @@ impl Default for RustPdfApp {
     }
 }
 
+enum SidebarIconKind {
+    Library(LibraryIcon),
+    Ui(UiIcon),
+    Tool(IconKind),
+}
+
+fn paint_sidebar_icon(
+    painter: &egui::Painter,
+    center: Pos2,
+    kind: SidebarIconKind,
+    size: f32,
+    color: Color32,
+) {
+    match kind {
+        SidebarIconKind::Library(icon) => icons::paint_library(painter, center, icon, size, color),
+        SidebarIconKind::Ui(icon) => icons::paint_ui_icon(
+            painter,
+            Rect::from_center_size(center, Vec2::splat(size)),
+            icon,
+            color,
+        ),
+        SidebarIconKind::Tool(icon) => icons::paint_icon_mono(
+            painter,
+            Rect::from_center_size(center, Vec2::splat(size)),
+            icon,
+            color,
+        ),
+    }
+}
+
+fn sidebar_row(
+    ui: &mut egui::Ui,
+    active: bool,
+    label: &str,
+    count: Option<usize>,
+    icon: SidebarIconKind,
+    tint: Option<Color32>,
+    height: f32,
+    indent: f32,
+    font: egui::FontId,
+) -> egui::Response {
+    let t = theme::tokens(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let color = tint.unwrap_or(t.accent);
+    let selected = ui_kit::lerp_color(t.bg_sidebar, color, if t.dark { 0.19 } else { 0.10 });
+    let main = height >= 36.0;
+    let label_x = rect.left() + indent + if main { 40.0 } else { 29.0 };
+    let icon_center = rect.left_center() + Vec2::new(indent + if main { 19.0 } else { 14.0 }, 0.0);
+    let label_right = if count.is_some() { rect.right() - 42.0 } else { rect.right() - 12.0 };
+    let shown = ui_kit::ellipsize_px(ui, label, &font, (label_right - label_x).max(20.0));
+    let painter = ui.painter();
+    if active || resp.hovered() {
+        painter.rect_filled(rect, 9, if active { selected } else { t.surface_subtle });
+    }
+    if resp.has_focus() {
+        painter.rect_stroke(rect, 9, t.focus_ring(), StrokeKind::Inside);
+    }
+    if main && tint.is_some() && !active {
+        painter.rect_filled(
+            Rect::from_center_size(icon_center, Vec2::splat(27.0)),
+            7,
+            selected,
+        );
+    }
+    let icon_color = if active || tint.is_some() {
+        color
+    } else {
+        t.text_secondary
+    };
+    paint_sidebar_icon(
+        painter,
+        icon_center,
+        icon,
+        if main { 18.0 } else { 15.0 },
+        icon_color,
+    );
+    painter.text(
+        Pos2::new(label_x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        font,
+        if active { color } else { t.text_primary },
+    );
+    if let Some(n) = count {
+        let badge = Rect::from_center_size(
+            Pos2::new(rect.right() - 18.0, rect.center().y),
+            Vec2::new(23.0, 19.0),
+        );
+        painter.rect_filled(badge, 7, if active { t.surface } else { t.surface_subtle });
+        painter.text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            n.to_string(),
+            theme::font_micro(),
+            if active { color } else { t.text_secondary },
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn paint_sidebar_expand_details(ui: &egui::Ui, rect: Rect, count: usize, expanded: bool) {
+    let t = theme::tokens(ui.ctx());
+    ui.painter().text(
+        Pos2::new(rect.right() - 30.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        count.to_string(),
+        theme::font_micro(),
+        t.text_muted,
+    );
+    let chev = Rect::from_center_size(
+        Pos2::new(rect.right() - 13.0, rect.center().y),
+        Vec2::splat(15.0),
+    );
+    icons::paint_ui_icon(
+        ui.painter(),
+        chev,
+        if expanded {
+            UiIcon::ChevronDown
+        } else {
+            UiIcon::ChevronRight
+        },
+        t.text_secondary,
+    );
+}
+
 impl RustPdfApp {
     fn tool_key(tool: Tool) -> Option<&'static str> {
         Some(match tool {
@@ -885,6 +1037,43 @@ impl RustPdfApp {
             .iter()
             .filter_map(|&t| Self::tool_key(t).map(str::to_owned))
             .collect();
+    }
+
+    fn sync_config_expansion(&mut self) {
+        self.config.expanded_categories = [
+            Category::Organize,
+            Category::Convert,
+            Category::Optimize,
+            Category::Security,
+        ]
+        .iter()
+        .filter(|cat| self.expanded_categories.contains(cat))
+        .map(|cat| cat.key().to_owned())
+        .collect();
+        self.config.favorites_expanded = self.favorites_expanded;
+        self.config.recent_expanded = self.recent_expanded;
+    }
+
+    fn set_category_expanded(&mut self, cat: Category, expanded: bool) {
+        if expanded {
+            self.expanded_categories.insert(cat);
+        } else {
+            self.expanded_categories.remove(&cat);
+        }
+        self.sync_config_expansion();
+        self.config.save();
+    }
+
+    fn set_favorites_expanded(&mut self, expanded: bool) {
+        self.favorites_expanded = expanded;
+        self.sync_config_expansion();
+        self.config.save();
+    }
+
+    fn set_recent_expanded(&mut self, expanded: bool) {
+        self.recent_expanded = expanded;
+        self.sync_config_expansion();
+        self.config.save();
     }
 
     fn note_used_dir(&mut self, path: &Path) {
@@ -1013,6 +1202,13 @@ impl RustPdfApp {
             .iter()
             .filter_map(|k| Self::tool_from_key(k))
             .collect();
+        app.expanded_categories = cfg
+            .expanded_categories
+            .iter()
+            .filter_map(|k| Category::from_key(k))
+            .collect();
+        app.favorites_expanded = cfg.favorites_expanded;
+        app.recent_expanded = cfg.recent_expanded;
         app.last_used_dir = cfg
             .last_used_dir
             .clone()
@@ -2629,6 +2825,9 @@ impl RustPdfApp {
             self.history_back.push(self.active_tool);
             self.history_forward.clear();
             self.active_tool = tool;
+            if let Some(meta) = ALL_TOOLS.iter().find(|meta| meta.tool == tool) {
+                self.expanded_categories.insert(meta.cat);
+            }
             self.status = StatusMessage::Idle;
             self.last_output_path = None;
             if tool == Tool::RemovePages {
@@ -2644,6 +2843,7 @@ impl RustPdfApp {
                 self.recent_tools.insert(0, tool);
                 self.recent_tools.truncate(12);
                 self.sync_config_collections();
+                self.sync_config_expansion();
                 self.config.save();
             }
         }
@@ -3354,156 +3554,10 @@ impl eframe::App for RustPdfApp {
         }
         let viewer_fullscreen = self.active_tool == Tool::View && self.viewer.is_fullscreen();
 
-        // 1. Studio top bar with centered search and aligned utility controls
+        // 1. Left navigation sidebar: brand, search, expandable sections, pinned footer
         if !viewer_fullscreen {
-        egui::TopBottomPanel::top("top_bar").show_separator_line(false)
-            .exact_height(theme::TOPBAR_H)
-            .frame(
-                Frame::new()
-                    .fill(t.bg_topbar)
-                    .inner_margin(Margin::symmetric(
-                        if ctx.screen_rect().width() < 1120.0 { SP_16 as i8 } else { SP_32 as i8 },
-                        0,
-                    )),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let brand_size = Vec2::splat(40.0);
-                    let (brand_rect, brand_resp) = ui.allocate_exact_size(brand_size, Sense::click());
-                    ui.painter().rect_filled(
-                        brand_rect,
-                        CornerRadius::same(theme::RADIUS_CONTROL),
-                        t.accent,
-                    );
-                    icons::paint_icon_mono(
-                        ui.painter(),
-                        brand_rect.shrink(8.0),
-                        IconKind::RustPdfLogo,
-                        t.accent_fg,
-                    );
-                    if brand_resp
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("RustPDF — Home")
-                        .clicked()
-                    {
-                        self.home_filter = HomeFilter::All;
-                        self.navigate_to(Tool::Home);
-                    }
-                    ui.add_space(SP_8);
-                    let (wordmark, _) = ui.allocate_exact_size(Vec2::new(150.0, 40.0), Sense::hover());
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 9.0), egui::Align2::LEFT_CENTER, "RustPDF", theme::font_section_lg(), t.text_primary);
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 29.0), egui::Align2::LEFT_CENTER, "Offline PDF Studio", theme::font_caption(), t.text_secondary);
-
-                    // Centered search / command field
-                    let avail = ui.available_width();
-                    let right_cluster_w = 152.0;
-                    let compact_topbar = ctx.screen_rect().width() < 1120.0;
-                    let brand_block_w = if compact_topbar { 172.0 } else { 220.0 };
-                    let pill_w = if compact_topbar {
-                        (avail - right_cluster_w - brand_block_w - SP_12).clamp(120.0, 300.0)
-                    } else {
-                        (avail - right_cluster_w - brand_block_w - SP_24).clamp(180.0, 440.0)
-                    };
-                    let lead_space = ((avail - right_cluster_w - brand_block_w - pill_w) * 0.5)
-                        .max(if compact_topbar { SP_8 } else { SP_16 });
-                    ui.add_space(lead_space);
-                    Frame::new()
-                        .fill(t.surface_elevated)
-                        .stroke(t.hairline())
-                        .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
-                        .inner_margin(Margin::symmetric(SP_12 as i8, 6))
-                        .show(ui, |ui| {
-                            ui.set_width(pill_w);
-                            ui.horizontal(|ui| {
-                                let (irec, _) = ui.allocate_exact_size(
-                                    Vec2::splat(theme::ICON_NAV),
-                                    Sense::hover(),
-                                );
-                                icons::paint_ui_icon(
-                                    ui.painter(),
-                                    irec.shrink(1.0),
-                                    UiIcon::Search,
-                                    t.text_muted,
-                                );
-                                let te = egui::TextEdit::singleline(&mut self.search_query)
-                                    .id(egui::Id::new("home_search_input"))
-                                    .frame(false)
-                                    .text_color(t.text_primary)
-                                    .hint_text(format!(
-                                        "Search {} tools, files, or actions…",
-                                        ALL_TOOLS.len()
-                                    ))
-                                    .desired_width((pill_w - 90.0).max(80.0));
-                                let resp = ui.add(te);
-                                if resp.changed() && self.active_tool != Tool::Home {
-                                    self.navigate_to(Tool::Home);
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    Frame::new()
-                                        .fill(t.surface)
-                                        .stroke(t.hairline_soft())
-                                        .corner_radius(CornerRadius::same(4))
-                                        .inner_margin(Margin::symmetric(6, 2))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new("Ctrl K")
-                                                    .font(theme::font_micro())
-                                                    .color(t.text_secondary),
-                                            );
-                                        });
-                                });
-                            });
-                        });
-
-                    // Right cluster: vertically aligned Local dot + Settings (32px) + Help (32px)
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = SP_4;
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.show_shortcuts,
-                            true,
-                            false,
-                            "Keyboard shortcuts (?)",
-                            |painter, r, col| icons::paint_ui_icon(painter, r, UiIcon::Help, col),
-                        )
-                        .clicked()
-                        {
-                            self.show_shortcuts = !self.show_shortcuts;
-                        }
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.active_tool == Tool::Settings,
-                            true,
-                            false,
-                            "Settings",
-                            |painter, r, col| {
-                                icons::paint_ui_icon(painter, r, UiIcon::Settings, col)
-                            },
-                        )
-                        .clicked()
-                        {
-                            self.navigate_to(Tool::Settings);
-                        }
-                        ui.add_space(SP_8);
-                        ui.horizontal(|ui| {
-                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(dr.center(), 3.5, t.success);
-                            ui.label(theme::type_caption("Local", t)).on_hover_text(
-                                "All processing happens locally on your device. Zero data is uploaded.",
-                            );
-                        });
-                    });
-                });
-            });
-        }
-
-        // 3. Left navigation rail with clear active states and equal row heights
-        if !viewer_fullscreen {
-        let compact_sidebar = ctx.screen_rect().width() < 1040.0;
-            let sidebar_w = if compact_sidebar {
-                theme::SIDEBAR_RAIL_W
+            let sidebar_w = if ctx.screen_rect().width() < 1040.0 {
+                208.0
             } else {
                 theme::SIDEBAR_W
             };
@@ -3514,211 +3568,422 @@ impl eframe::App for RustPdfApp {
                 .frame(
                     Frame::new()
                         .fill(t.bg_sidebar)
-                        .inner_margin(Margin::symmetric(if compact_sidebar { 10 } else { 12 }, 16)),
+                        .inner_margin(Margin::symmetric(12, 12)),
                 )
                 .show(ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    let nav_row = |ui: &mut egui::Ui,
-                                   active: bool,
-                                   label: &str,
-                                   count: Option<usize>,
-                                   icon: LibraryIcon,
-                                   tint: Option<Color32>| {
-                        let (r, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 40.0),
-                            Sense::click(),
-                        );
-                        let p = ui.painter();
-                        let color = tint.unwrap_or(t.accent);
-                        let selected = ui_kit::lerp_color(
-                            t.bg_sidebar,
-                            color,
-                            if t.dark { 0.19 } else { 0.10 },
-                        );
-                        if active || resp.hovered() {
-                            p.rect_filled(r, 10, if active { selected } else { t.surface_subtle });
-                        }
-                        if resp.has_focus() {
-                            p.rect_stroke(r, 10, t.focus_ring(), StrokeKind::Inside);
-                        }
-                        let center = if compact_sidebar {
-                            r.center()
-                        } else {
-                            r.left_center() + Vec2::new(21.0, 0.0)
-                        };
-                        if tint.is_some() && !active && !compact_sidebar {
-                            p.rect_filled(
-                                Rect::from_center_size(center, Vec2::splat(29.0)),
-                                8,
-                                selected,
-                            );
-                        }
-                        icons::paint_library(
-                            p,
-                            center,
-                            icon,
-                            18.0,
-                            if active || tint.is_some() {
-                                color
-                            } else {
-                                t.text_secondary
-                            },
-                        );
-                        if !compact_sidebar {
-                            p.text(
-                                r.left_center() + Vec2::new(43.0, 0.0),
-                                egui::Align2::LEFT_CENTER,
-                                label,
-                                theme::font_body(),
-                                if active { color } else { t.text_primary },
-                            );
-                            if let Some(n) = count {
-                                let badge = Rect::from_center_size(
-                                    r.right_center() - Vec2::new(18.0, 0.0),
-                                    Vec2::new(23.0, 19.0),
-                                );
-                                p.rect_filled(
-                                    badge,
-                                    7,
-                                    if active { t.surface } else { t.surface_subtle },
-                                );
-                                p.text(
-                                    badge.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    n.to_string(),
-                                    theme::font_micro(),
-                                    if active { color } else { t.text_secondary },
-                                );
-                            }
-                        }
-                        let resp = if compact_sidebar {
-                            resp.on_hover_text(label)
-                        } else {
-                            resp
-                        };
-                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                    };
+                    ui.spacing_mut().item_spacing.y = 4.0;
 
-                    let home_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::All;
-                    if nav_row(ui, home_active, "Home", None, LibraryIcon::Home, None) {
+                    // Brand wordmark (returns Home)
+                    let (brand_rect, brand_resp) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 48.0),
+                        Sense::click(),
+                    );
+                    if brand_resp.hovered() {
+                        ui.painter().rect_filled(brand_rect, 9, t.surface_subtle);
+                    }
+                    let logo_rect = Rect::from_center_size(
+                        Pos2::new(brand_rect.left() + 17.0, brand_rect.center().y),
+                        Vec2::splat(30.0),
+                    );
+                    ui.painter().rect_filled(
+                        logo_rect,
+                        CornerRadius::same(theme::RADIUS_CONTROL),
+                        t.accent,
+                    );
+                    icons::paint_icon_mono(
+                        ui.painter(),
+                        logo_rect.shrink(6.0),
+                        IconKind::RustPdfLogo,
+                        t.accent_fg,
+                    );
+                    ui.painter().text(
+                        Pos2::new(logo_rect.right() + 10.0, brand_rect.center().y - 8.0),
+                        egui::Align2::LEFT_CENTER,
+                        "RustPDF",
+                        theme::font_section(),
+                        t.text_primary,
+                    );
+                    ui.painter().text(
+                        Pos2::new(logo_rect.right() + 10.0, brand_rect.center().y + 9.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Offline PDF Studio",
+                        theme::font_caption(),
+                        t.text_secondary,
+                    );
+                    if brand_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Home")
+                        .clicked()
+                    {
                         self.home_filter = HomeFilter::All;
                         self.search_query.clear();
                         self.navigate_to(Tool::Home);
                     }
 
-                    let fav_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Favorites;
-                    if nav_row(
-                        ui,
-                        fav_active,
-                        "Favorites",
-                        Some(self.favorites.len()),
-                        LibraryIcon::Star,
-                        None,
-                    ) {
-                        self.home_filter = HomeFilter::Favorites;
-                        self.search_query.clear();
-                        self.navigate_to(Tool::Home);
-                    }
-
-                    let rec_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Recent;
-                    if nav_row(
-                        ui,
-                        rec_active,
-                        "Recent tools",
-                        Some(self.recent_tools.len()),
-                        LibraryIcon::Recent,
-                        None,
-                    ) {
-                        self.home_filter = HomeFilter::Recent;
-                        self.search_query.clear();
-                        self.navigate_to(Tool::Home);
-                    }
-
-                    ui.add_space(SP_20);
-                    if !compact_sidebar {
-                        ui.label(
-                            RichText::new("  TOOL LIBRARY")
-                                .font(theme::font_micro())
-                                .strong()
-                                .color(t.text_muted),
-                        );
-                        ui.add_space(SP_8);
-                    }
-                    for cat in [
-                        Category::Organize,
-                        Category::Convert,
-                        Category::Optimize,
-                        Category::Security,
-                    ] {
-                        let (icon, color) = cat.style(t.dark);
-                        let count = ALL_TOOLS.iter().filter(|m| m.cat == cat).count();
-                        let active = (self.active_tool == Tool::Home
-                            && self.home_filter == HomeFilter::Category(cat))
-                            || ALL_TOOLS
-                                .iter()
-                                .any(|m| m.cat == cat && m.tool == self.active_tool);
-                        if nav_row(
-                            ui,
-                            active,
-                            cat.title(),
-                            Some(count),
-                            icon,
-                            Some(color),
-                        ) {
-                            self.home_filter = HomeFilter::Category(cat);
-                            self.search_query.clear();
+                    // Search field (also focused by Ctrl+K)
+                    let mut search_changed = false;
+                    Frame::new()
+                        .fill(t.surface)
+                        .stroke(t.hairline())
+                        .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
+                        .inner_margin(Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (ir, _) = ui.allocate_exact_size(
+                                    Vec2::splat(theme::ICON_SM),
+                                    Sense::hover(),
+                                );
+                                icons::paint_ui_icon(ui.painter(), ir, UiIcon::Search, t.text_muted);
+                                ui.add_space(2.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.search_query)
+                                        .id(egui::Id::new("home_search_input"))
+                                        .frame(false)
+                                        .text_color(t.text_primary)
+                                        .hint_text("Search tools...")
+                                        .desired_width(ui.available_width()),
+                                );
+                                search_changed = resp.changed();
+                            });
+                        });
+                    if search_changed {
+                        self.home_filter = HomeFilter::All;
+                        if self.active_tool != Tool::Home {
                             self.navigate_to(Tool::Home);
                         }
                     }
 
-                    ui.add_space(SP_12);
-                    let (sep, _) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-                    ui.painter().rect_filled(sep, 0.0, t.border);
-                    ui.add_space(SP_12);
-
-                    let batch_count = if self.batch_files.is_empty() {
-                        None
-                    } else {
-                        Some(self.batch_files.len())
-                    };
-                    if nav_row(
-                        ui,
-                        self.active_tool == Tool::Batch,
-                        "Batch",
-                        batch_count,
-                        LibraryIcon::Batch,
-                        None,
-                    ) {
-                        self.navigate_to(Tool::Batch);
-                    }
-
-                    if nav_row(
-                        ui,
-                        self.active_tool == Tool::Settings,
-                        "Settings",
-                        None,
-                        LibraryIcon::Settings,
-                        None,
-                    ) {
-                        self.navigate_to(Tool::Settings);
-                    }
-
-                    if !compact_sidebar && ui.available_height() > 40.0 {
-                        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    egui::TopBottomPanel::bottom("sidebar_local_device_note")
+                        .show_separator_line(false)
+                        .frame(
+                            Frame::new()
+                                .fill(t.bg_sidebar)
+                                .inner_margin(Margin::symmetric(0, 4)),
+                        )
+                        .show_inside(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add_space(SP_4);
                                 let (r, _) =
                                     ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
-                                icons::paint_ui_icon(ui.painter(), r, UiIcon::Shield, t.success);
-                                ui.label(theme::type_caption("Files stay on this device", t));
+                                icons::paint_ui_icon(
+                                    ui.painter(),
+                                    r,
+                                    UiIcon::Shield,
+                                    t.success,
+                                );
+                                ui.label(theme::type_caption("Files stay on this device", t))
+                                    .on_hover_text(
+                                        "All processing happens locally on your device. Zero data is uploaded.",
+                                    );
                             });
                         });
-                    }
+
+                    let nav_h = (ui.available_height() - SP_4 as f32).max(160.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("studio_sidebar_scroll")
+                        .auto_shrink([false, false])
+                        .max_height(nav_h)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+
+                            let home_active = self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::All;
+                            if sidebar_row(
+                                ui,
+                                home_active,
+                                "Home",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Home),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.home_filter = HomeFilter::All;
+                                self.search_query.clear();
+                                self.navigate_to(Tool::Home);
+                            }
+
+                            let fav_active = (self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::Favorites)
+                                || self.favorites.contains(&self.active_tool);
+                            let fav_expanded = self.favorites_expanded;
+                            let fav_items: Vec<_> = ALL_TOOLS
+                                .iter()
+                                .filter(|m| self.favorites.contains(&m.tool))
+                                .collect();
+                            let fav_resp = sidebar_row(
+                                ui,
+                                fav_active,
+                                "Favorites",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Star),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            );
+                            paint_sidebar_expand_details(
+                                ui,
+                                fav_resp.rect,
+                                fav_items.len(),
+                                fav_expanded,
+                            );
+                            if fav_resp
+                                .on_hover_text(if fav_expanded {
+                                    "Collapse section"
+                                } else {
+                                    "Expand section"
+                                })
+                                .clicked()
+                            {
+                                self.set_favorites_expanded(!fav_expanded);
+                            }
+                            if self.favorites_expanded {
+                                for meta in fav_items {
+                                    let tool_resp = sidebar_row(
+                                        ui,
+                                        self.active_tool == meta.tool,
+                                        meta.title,
+                                        None,
+                                        SidebarIconKind::Tool(meta.icon),
+                                        Some(t.accent),
+                                        30.0,
+                                        14.0,
+                                        theme::font_caption(),
+                                    )
+                                    .on_hover_text(meta.desc);
+                                    if tool_resp.clicked() {
+                                        self.search_query.clear();
+                                        self.navigate_to(meta.tool);
+                                    }
+                                }
+                                ui.add_space(SP_4);
+                            }
+
+                            let rec_active = (self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::Recent)
+                                || self.recent_tools.contains(&self.active_tool);
+                            let rec_expanded = self.recent_expanded;
+                            let rec_items: Vec<_> = self
+                                .recent_tools
+                                .iter()
+                                .filter_map(|tool| ALL_TOOLS.iter().find(|m| m.tool == *tool))
+                                .collect();
+                            let rec_resp = sidebar_row(
+                                ui,
+                                rec_active,
+                                "Recent tools",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Recent),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            );
+                            paint_sidebar_expand_details(
+                                ui,
+                                rec_resp.rect,
+                                rec_items.len(),
+                                rec_expanded,
+                            );
+                            if rec_resp
+                                .on_hover_text(if rec_expanded {
+                                    "Collapse section"
+                                } else {
+                                    "Expand section"
+                                })
+                                .clicked()
+                            {
+                                self.set_recent_expanded(!rec_expanded);
+                            }
+                            if self.recent_expanded {
+                                for meta in rec_items {
+                                    let tool_resp = sidebar_row(
+                                        ui,
+                                        self.active_tool == meta.tool,
+                                        meta.title,
+                                        None,
+                                        SidebarIconKind::Tool(meta.icon),
+                                        Some(t.accent),
+                                        30.0,
+                                        14.0,
+                                        theme::font_caption(),
+                                    )
+                                    .on_hover_text(meta.desc);
+                                    if tool_resp.clicked() {
+                                        self.search_query.clear();
+                                        self.navigate_to(meta.tool);
+                                    }
+                                }
+                                ui.add_space(SP_4);
+                            }
+
+                            ui.add_space(SP_12);
+                            ui.label(
+                                RichText::new("  TOOL LIBRARY")
+                                    .font(theme::font_micro())
+                                    .strong()
+                                    .color(t.text_muted),
+                            );
+                            ui.add_space(2.0);
+
+                            for cat in [
+                                Category::Organize,
+                                Category::Convert,
+                                Category::Optimize,
+                                Category::Security,
+                            ] {
+                                let (icon, color) = cat.style(t.dark);
+                                let expanded = self.expanded_categories.contains(&cat);
+                                let active_in_cat = (self.active_tool == Tool::Home
+                                    && self.home_filter == HomeFilter::Category(cat))
+                                    || ALL_TOOLS.iter().any(|meta| {
+                                        meta.cat == cat && meta.tool == self.active_tool
+                                    });
+                                let cat_resp = sidebar_row(
+                                    ui,
+                                    active_in_cat,
+                                    cat.title(),
+                                    None,
+                                    SidebarIconKind::Library(icon),
+                                    Some(color),
+                                    38.0,
+                                    0.0,
+                                    theme::font_body(),
+                                );
+                                {
+                                    let p = ui.painter();
+                                    let count = ALL_TOOLS
+                                        .iter()
+                                        .filter(|meta| meta.cat == cat)
+                                        .count();
+                                    p.text(
+                                        Pos2::new(
+                                            cat_resp.rect.right() - 30.0,
+                                            cat_resp.rect.center().y,
+                                        ),
+                                        egui::Align2::RIGHT_CENTER,
+                                        count.to_string(),
+                                        theme::font_micro(),
+                                        t.text_muted,
+                                    );
+                                    let chev = Rect::from_center_size(
+                                        Pos2::new(
+                                            cat_resp.rect.right() - 13.0,
+                                            cat_resp.rect.center().y,
+                                        ),
+                                        Vec2::splat(15.0),
+                                    );
+                                    icons::paint_ui_icon(
+                                        p,
+                                        chev,
+                                        if expanded {
+                                            UiIcon::ChevronDown
+                                        } else {
+                                            UiIcon::ChevronRight
+                                        },
+                                        t.text_secondary,
+                                    );
+                                }
+                                if cat_resp
+                                    .on_hover_text(if expanded {
+                                        "Collapse section"
+                                    } else {
+                                        "Expand section"
+                                    })
+                                    .clicked()
+                                {
+                                    self.set_category_expanded(cat, !expanded);
+                                }
+                                if self.expanded_categories.contains(&cat) {
+                                    for meta in ALL_TOOLS.iter().filter(|m| m.cat == cat) {
+                                        let tool_active = self.active_tool == meta.tool;
+                                        let tool_resp = sidebar_row(
+                                            ui,
+                                            tool_active,
+                                            meta.title,
+                                            None,
+                                            SidebarIconKind::Tool(meta.icon),
+                                            Some(color),
+                                            30.0,
+                                            14.0,
+                                            theme::font_caption(),
+                                        )
+                                        .on_hover_text(meta.desc);
+                                        if tool_resp.clicked() {
+                                            self.search_query.clear();
+                                            self.navigate_to(meta.tool);
+                                        }
+                                    }
+                                    ui.add_space(SP_4);
+                                }
+                            }
+
+                            ui.add_space(SP_8);
+                            let (sep, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 1.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(sep, 0.0, t.border);
+                            ui.add_space(SP_8);
+
+                            let batch_count = if self.batch_files.is_empty() {
+                                None
+                            } else {
+                                Some(self.batch_files.len())
+                            };
+                            if sidebar_row(
+                                ui,
+                                self.active_tool == Tool::Batch,
+                                "Batch",
+                                batch_count,
+                                SidebarIconKind::Library(LibraryIcon::Batch),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.navigate_to(Tool::Batch);
+                            }
+
+                            if sidebar_row(
+                                ui,
+                                self.active_tool == Tool::Settings,
+                                "Settings",
+                                None,
+                                SidebarIconKind::Ui(UiIcon::Settings),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.navigate_to(Tool::Settings);
+                            }
+
+                            if sidebar_row(
+                                ui,
+                                self.show_shortcuts,
+                                "Keyboard shortcuts",
+                                None,
+                                SidebarIconKind::Ui(UiIcon::Help),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .on_hover_text("Show keyboard shortcuts (?)")
+                            .clicked()
+                            {
+                                self.show_shortcuts = !self.show_shortcuts;
+                            }
+                        });
                 });
         }
 
