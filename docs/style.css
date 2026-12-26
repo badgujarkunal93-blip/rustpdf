@@ -105,11 +105,11 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 .platform-downloads{display:grid;grid-template-columns:repeat(2,260px);justify-content:center;gap:14px}
 .platform-downloads .button{justify-content:center}
 .platform-downloads .button:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
-.quick-links{margin-top:18px;font-size:14px;color:var(--muted)}
+.quick-links{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:20px;font-size:14px;color:var(--muted)}
 .quick-links a,#updates a,#linux-setup summary{color:var(--accent);font-weight:600}
 .quick-links a:hover,#updates a:hover{text-decoration:underline}
 #updates{padding:64px 0 32px}
-.changes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4vw;margin-bottom:20px}
+.changes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:20px}
 .changes h3{margin:0 0 8px;letter-spacing:-.025em}
 .changes p{margin:0;color:var(--muted)}
 #linux-setup{grid-column:1/-1;margin-top:24px;background:white;border:1px solid var(--line);border-radius:14px;padding:18px 22px;min-width:0}
@@ -117,7 +117,7 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 #linux-setup pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f3fc;padding:16px;border-radius:10px;line-height:1.8}
 #linux-setup p{margin-bottom:0}
 @media(max-width:800px){.changes{grid-template-columns:1fr;gap:20px}}
-@media(max-width:580px){.platform-downloads{grid-template-columns:min(100%,260px)}.quick-links a{display:inline-block}.file{gap:12px}.file small{text-align:right}}
+@media(max-width:580px){.platform-downloads{grid-template-columns:min(100%,260px)}.file{gap:12px}.file small{text-align:right}}
 
 #give-star { position:relative; gap:10px; padding-inline:10px }
 #give-star svg { overflow:visible; flex:none }
@@ -157,3 +157,31 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
 
 #tools ul{display:grid;gap:6px;line-height:1.4}
 #tools li{padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#f8f9ff;color:#404964}
+
+.quick-links a,#updates>a{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  padding:9px 14px;border:1px solid #d7d9fa;border-radius:24px;
+  background:#ffffffdb;box-shadow:0 3px 9px #36337c08;font-size:14px;
+}
+.quick-links a:hover,#updates>a:hover{background:#eeedff;border-color:#aaa5f3;text-decoration:none}
+.quick-links a:focus-visible,#updates>a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.changes>div{
+  padding:22px;background:white;border:1px solid var(--line);
+  border-radius:18px;box-shadow:0 6px 22px #38397808;
+}
+.changes svg{width:42px;height:42px;padding:10px;border-radius:12px;background:#eeecff;color:#5146ce;margin-bottom:12px}
+.changes>div:nth-child(2) svg{background:#dcf7f1;color:#027965}
+.changes>div:nth-child(3) svg{background:#e6efff;color:#225bd4}
+.changes p{font-size:15px;line-height:1.6}
+@media(max-width:800px){
+  .changes{gap:12px}
+  .changes>div{display:grid;grid-template-columns:42px 1fr;column-gap:16px;padding:18px}
+  .changes svg{grid-row:span 2;margin:0}
+}
+@media(max-width:580px){
+  .quick-links a{width:min(100%,260px)}
+  .changes>div{grid-template-columns:42px 1fr;align-items:center;gap:12px}
+  .changes svg{grid-row:auto}
+  .changes h3{margin:0}
+  .changes p{grid-column:1/-1}
+}
