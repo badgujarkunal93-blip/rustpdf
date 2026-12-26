@@ -20,7 +20,7 @@ async function downloadTotal() {
     for (const release of releases) {
       if (release.draft) continue;
       for (const asset of release.assets) {
-        if (asset.state === 'uploaded' && /\.(exe|zip|tar\.gz)$/i.test(asset.name)) {
+        if (asset.state === 'uploaded' && /\.(apk|exe|zip|tar\.gz)$/i.test(asset.name)) {
           total += asset.download_count;
         }
       }
