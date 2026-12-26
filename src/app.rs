@@ -1,7 +1,7 @@
 use crate::icons::LibraryIcon;
 use crate::icons::{self, IconKind, UiIcon};
 use crate::pdf_engine::{self, Bookmark, CancelFlag, CompressionLevel, PageSizePreset, PageTransform, PdfCompareReport, PdfInfo, PdfMetadata, SortMode};
-use crate::theme::{self, SP_12, SP_16, SP_20, SP_24, SP_28, SP_32, SP_4, SP_8};
+use crate::theme::{self, SP_12, SP_16, SP_24, SP_28, SP_32, SP_4, SP_8};
 use crate::ui_kit::{self, ToastKind};
 use egui::{
     Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
@@ -29,6 +29,54 @@ fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
         walk(bm, &mut result);
     }
     result
+}
+
+/// Move either one page or the whole selected group to the hovered tile.
+/// Returns the new index of the first moved page, or `None` when the drop is a no-op.
+fn reorder_organize_pages(
+    pages: &mut Vec<PageTransform>,
+    selected: &mut HashSet<usize>,
+    dragged: usize,
+    target: usize,
+) -> Option<usize> {
+    if dragged >= pages.len() || target >= pages.len() || dragged == target {
+        return None;
+    }
+    let mut moving: Vec<usize> = if selected.contains(&dragged) {
+        selected
+            .iter()
+            .copied()
+            .filter(|&idx| idx < pages.len())
+            .collect()
+    } else {
+        vec![dragged]
+    };
+    if moving.is_empty() {
+        moving.push(dragged);
+    }
+    moving.sort_unstable();
+    if moving.contains(&target) {
+        return None;
+    }
+    let removed_before_target = moving.iter().filter(|&&idx| idx < target).count();
+    let insert_at = if target > dragged {
+        target - removed_before_target + 1
+    } else {
+        target - removed_before_target
+    };
+    let moved_items: Vec<PageTransform> = moving.iter().map(|&idx| pages[idx].clone()).collect();
+    for &idx in moving.iter().rev() {
+        pages.remove(idx);
+    }
+    let insert_at = insert_at.min(pages.len());
+    for (offset, item) in moved_items.into_iter().enumerate() {
+        pages.insert(insert_at + offset, item);
+    }
+    selected.clear();
+    for offset in 0..moving.len() {
+        selected.insert(insert_at + offset);
+    }
+    Some(insert_at)
 }
 
 #[derive(Debug, Clone)]
@@ -154,6 +202,10 @@ enum DialogTarget {
     PdfToImagesDir,
     SavePdfToText,
     SaveRedact,
+    SaveSelectedPdf,
+    SelectedImagesPngDir,
+    SelectedImagesJpgDir,
+    SaveSelectedText,
     SplitOutDir,
     BatchAdd,
     BatchOutDir,
@@ -163,6 +215,14 @@ enum DialogTarget {
 enum DialogResult {
     File(DialogTarget, Option<PathBuf>),
     Files(DialogTarget, Option<Vec<PathBuf>>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectedExportAction {
+    Pdf,
+    PngImages,
+    JpgImages,
+    Text,
 }
 
 struct InspectTask {
@@ -211,6 +271,24 @@ impl Category {
         )
     }
 
+    fn key(self) -> &'static str {
+        match self {
+            Self::Organize => "Organize",
+            Self::Convert => "Convert",
+            Self::Optimize => "Optimize",
+            Self::Security => "Security",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "organize" => Some(Self::Organize),
+            "convert" => Some(Self::Convert),
+            "optimize" => Some(Self::Optimize),
+            "security" => Some(Self::Security),
+            _ => None,
+        }
+    }
 }
 
 struct ToolCardMeta {
@@ -476,6 +554,9 @@ pub struct RustPdfApp {
     history_forward: Vec<Tool>,
     recent_tools: Vec<Tool>,
     favorites: HashSet<Tool>,
+    expanded_categories: HashSet<Category>,
+    favorites_expanded: bool,
+    recent_expanded: bool,
     search_query: String,
     home_filter: HomeFilter,
     status: StatusMessage,
@@ -502,7 +583,7 @@ pub struct RustPdfApp {
     file_meta_pending: HashSet<PathBuf>,
     file_meta_tx: mpsc::Sender<(PathBuf, CachedFileMeta)>,
     file_meta_rx: mpsc::Receiver<(PathBuf, CachedFileMeta)>,
-    pending_overwrite: Option<(DialogTarget, PathBuf)>,
+    pending_overwrite: Option<DialogResult>,
     pending_clear_queue: Option<ClearQueueKind>,
     last_window_size: Option<[f32; 2]>,
     window_size_dirty_at: Option<Instant>,
@@ -655,6 +736,9 @@ impl Default for RustPdfApp {
         favorites.insert(Tool::Split);
         favorites.insert(Tool::ImagesToPdf);
 
+        let mut expanded_categories = HashSet::new();
+        expanded_categories.insert(Category::Organize);
+
         let (thumb_tx, thumb_rx) = mpsc::channel();
         let (lazy_preview_tx, lazy_preview_rx) = mpsc::channel();
         let (file_meta_tx, file_meta_rx) = mpsc::channel();
@@ -664,6 +748,9 @@ impl Default for RustPdfApp {
             history_forward: Vec::new(),
             recent_tools: Vec::new(),
             favorites,
+            expanded_categories,
+            favorites_expanded: false,
+            recent_expanded: false,
             search_query: String::new(),
             home_filter: HomeFilter::All,
             status: StatusMessage::Idle,
@@ -799,6 +886,131 @@ impl Default for RustPdfApp {
     }
 }
 
+enum SidebarIconKind {
+    Library(LibraryIcon),
+    Ui(UiIcon),
+    Tool(IconKind),
+}
+
+fn paint_sidebar_icon(
+    painter: &egui::Painter,
+    center: Pos2,
+    kind: SidebarIconKind,
+    size: f32,
+    color: Color32,
+) {
+    match kind {
+        SidebarIconKind::Library(icon) => icons::paint_library(painter, center, icon, size, color),
+        SidebarIconKind::Ui(icon) => icons::paint_ui_icon(
+            painter,
+            Rect::from_center_size(center, Vec2::splat(size)),
+            icon,
+            color,
+        ),
+        SidebarIconKind::Tool(icon) => icons::paint_icon_mono(
+            painter,
+            Rect::from_center_size(center, Vec2::splat(size)),
+            icon,
+            color,
+        ),
+    }
+}
+
+fn sidebar_row(
+    ui: &mut egui::Ui,
+    active: bool,
+    label: &str,
+    count: Option<usize>,
+    icon: SidebarIconKind,
+    tint: Option<Color32>,
+    height: f32,
+    indent: f32,
+    font: egui::FontId,
+) -> egui::Response {
+    let t = theme::tokens(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let color = tint.unwrap_or(t.accent);
+    let selected = ui_kit::lerp_color(t.bg_sidebar, color, if t.dark { 0.19 } else { 0.10 });
+    let main = height >= 36.0;
+    let label_x = rect.left() + indent + if main { 40.0 } else { 29.0 };
+    let icon_center = rect.left_center() + Vec2::new(indent + if main { 19.0 } else { 14.0 }, 0.0);
+    let label_right = if count.is_some() { rect.right() - 42.0 } else { rect.right() - 12.0 };
+    let shown = ui_kit::ellipsize_px(ui, label, &font, (label_right - label_x).max(20.0));
+    let painter = ui.painter();
+    if active || resp.hovered() {
+        painter.rect_filled(rect, 9, if active { selected } else { t.surface_subtle });
+    }
+    if resp.has_focus() {
+        painter.rect_stroke(rect, 9, t.focus_ring(), StrokeKind::Inside);
+    }
+    if main && tint.is_some() && !active {
+        painter.rect_filled(
+            Rect::from_center_size(icon_center, Vec2::splat(27.0)),
+            7,
+            selected,
+        );
+    }
+    let icon_color = if active || tint.is_some() {
+        color
+    } else {
+        t.text_secondary
+    };
+    paint_sidebar_icon(
+        painter,
+        icon_center,
+        icon,
+        if main { 18.0 } else { 15.0 },
+        icon_color,
+    );
+    painter.text(
+        Pos2::new(label_x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        shown,
+        font,
+        if active { color } else { t.text_primary },
+    );
+    if let Some(n) = count {
+        let badge = Rect::from_center_size(
+            Pos2::new(rect.right() - 18.0, rect.center().y),
+            Vec2::new(23.0, 19.0),
+        );
+        painter.rect_filled(badge, 7, if active { t.surface } else { t.surface_subtle });
+        painter.text(
+            badge.center(),
+            egui::Align2::CENTER_CENTER,
+            n.to_string(),
+            theme::font_micro(),
+            if active { color } else { t.text_secondary },
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn paint_sidebar_expand_details(ui: &egui::Ui, rect: Rect, count: usize, expanded: bool) {
+    let t = theme::tokens(ui.ctx());
+    ui.painter().text(
+        Pos2::new(rect.right() - 30.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        count.to_string(),
+        theme::font_micro(),
+        t.text_muted,
+    );
+    let chev = Rect::from_center_size(
+        Pos2::new(rect.right() - 13.0, rect.center().y),
+        Vec2::splat(15.0),
+    );
+    icons::paint_ui_icon(
+        ui.painter(),
+        chev,
+        if expanded {
+            UiIcon::ChevronDown
+        } else {
+            UiIcon::ChevronRight
+        },
+        t.text_secondary,
+    );
+}
+
 impl RustPdfApp {
     fn tool_key(tool: Tool) -> Option<&'static str> {
         Some(match tool {
@@ -885,6 +1097,43 @@ impl RustPdfApp {
             .iter()
             .filter_map(|&t| Self::tool_key(t).map(str::to_owned))
             .collect();
+    }
+
+    fn sync_config_expansion(&mut self) {
+        self.config.expanded_categories = [
+            Category::Organize,
+            Category::Convert,
+            Category::Optimize,
+            Category::Security,
+        ]
+        .iter()
+        .filter(|cat| self.expanded_categories.contains(cat))
+        .map(|cat| cat.key().to_owned())
+        .collect();
+        self.config.favorites_expanded = self.favorites_expanded;
+        self.config.recent_expanded = self.recent_expanded;
+    }
+
+    fn set_category_expanded(&mut self, cat: Category, expanded: bool) {
+        if expanded {
+            self.expanded_categories.insert(cat);
+        } else {
+            self.expanded_categories.remove(&cat);
+        }
+        self.sync_config_expansion();
+        self.config.save();
+    }
+
+    fn set_favorites_expanded(&mut self, expanded: bool) {
+        self.favorites_expanded = expanded;
+        self.sync_config_expansion();
+        self.config.save();
+    }
+
+    fn set_recent_expanded(&mut self, expanded: bool) {
+        self.recent_expanded = expanded;
+        self.sync_config_expansion();
+        self.config.save();
     }
 
     fn note_used_dir(&mut self, path: &Path) {
@@ -1013,6 +1262,13 @@ impl RustPdfApp {
             .iter()
             .filter_map(|k| Self::tool_from_key(k))
             .collect();
+        app.expanded_categories = cfg
+            .expanded_categories
+            .iter()
+            .filter_map(|k| Category::from_key(k))
+            .collect();
+        app.favorites_expanded = cfg.favorites_expanded;
+        app.recent_expanded = cfg.recent_expanded;
         app.last_used_dir = cfg
             .last_used_dir
             .clone()
@@ -1300,6 +1556,66 @@ impl RustPdfApp {
         });
     }
 
+    fn selected_page_transforms(&self) -> Vec<PageTransform> {
+        let mut indices: Vec<usize> = self
+            .organize_selected
+            .iter()
+            .copied()
+            .filter(|&idx| idx < self.organize_pages.len())
+            .collect();
+        indices.sort_unstable();
+        indices
+            .into_iter()
+            .map(|idx| self.organize_pages[idx].clone())
+            .collect()
+    }
+
+    fn start_selected_export(&mut self, action: SelectedExportAction) {
+        if self.processing.is_some() || self.pending_dialog.is_some() {
+            return;
+        }
+        if self.single_pdf.is_none() {
+            self.status = StatusMessage::Error("Open a PDF before exporting pages.".into());
+            return;
+        }
+        if self.organize_selected.is_empty() {
+            self.status =
+                StatusMessage::Error("Select one or more pages to export first.".into());
+            return;
+        }
+        match action {
+            SelectedExportAction::Pdf => {
+                self.save_pdf_dialog(DialogTarget::SaveSelectedPdf, "selected.pdf");
+            }
+            SelectedExportAction::PngImages => {
+                self.pick_folder_dialog(DialogTarget::SelectedImagesPngDir);
+            }
+            SelectedExportAction::JpgImages => {
+                self.pick_folder_dialog(DialogTarget::SelectedImagesJpgDir);
+            }
+            SelectedExportAction::Text => {
+                let default_name = self
+                    .single_pdf
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .and_then(|s| s.to_str())
+                    .map(|s| format!("{}_selected.txt", s))
+                    .unwrap_or_else(|| "selected-pages.txt".to_string());
+                let initial = self.last_used_dir.clone();
+                self.open_dialog(move || {
+                    let mut d = rfd::FileDialog::new()
+                        .set_title("Export Selected Pages as Text")
+                        .set_file_name(&default_name)
+                        .add_filter("Text File", &["txt"]);
+                    if let Some(dir) = initial {
+                        d = d.set_directory(dir);
+                    }
+                    DialogResult::File(DialogTarget::SaveSelectedText, d.save_file())
+                });
+            }
+        }
+    }
+
     fn trigger_active_tool_save(&mut self) {
         let tool = self.active_tool;
         if self.processing.is_some() || self.pending_overwrite.is_some() {
@@ -1322,8 +1638,10 @@ impl RustPdfApp {
         match tool {
             Tool::Organize => {
                 if let Some(path) = self.single_pdf.clone() {
-                    self.pending_overwrite =
-                        Some((DialogTarget::SaveOriginal(self.active_doc_request_id), path));
+                    self.handle_dialog_result(DialogResult::File(
+                        DialogTarget::SaveOriginal(self.active_doc_request_id),
+                        Some(path),
+                    ));
                 }
             }
             Tool::Merge => self.save_pdf_dialog(DialogTarget::SaveMerge, "merged.pdf"),
@@ -1490,6 +1808,7 @@ impl RustPdfApp {
         self.active_doc_request_id = self.next_request_id;
         self.pending_inspect = None;
         self.pending_preview = None;
+        self.pending_overwrite = None;
         self.single_pdf = None;
         self.single_info = None;
         self.organize_pages.clear();
@@ -1891,87 +2210,43 @@ impl RustPdfApp {
         }
     }
 
-    fn dialog_is_save_pdf(target: &DialogTarget) -> bool {
-        matches!(
-            target,
-            DialogTarget::SaveSplit
-                | DialogTarget::SaveMerge
-                | DialogTarget::SaveCompress
-                | DialogTarget::SaveOrganize(_)
-                | DialogTarget::SaveRotate
-                | DialogTarget::SaveRemove
-                | DialogTarget::SaveExtract
-                | DialogTarget::SaveSort
-                | DialogTarget::SaveImagesToPdf
-                | DialogTarget::SaveWatermark
-                | DialogTarget::SavePageNumbers
-                | DialogTarget::SaveOverlay
-                | DialogTarget::SaveSign
-                | DialogTarget::SaveCrop
-                | DialogTarget::SaveNup
-                | DialogTarget::SavePageSize
-                | DialogTarget::SaveFlatten
-                | DialogTarget::SaveRemoveMeta
-                | DialogTarget::SaveEditMeta
-                | DialogTarget::SaveBookmarks
-                | DialogTarget::SaveProtect
-                | DialogTarget::SaveUnlock
-                | DialogTarget::SaveRepair
-                | DialogTarget::SaveWebOpt
-                | DialogTarget::SaveRedact
-        )
+    fn needs_overwrite_confirmation(&self, res: &DialogResult) -> bool {
+        if !self.config.ask_before_overwrite {
+            return false;
+        }
+        if let DialogResult::File(DialogTarget::SaveOriginal(_), Some(path)) = res {
+            return path.exists();
+        }
+        false
     }
 
     fn handle_dialog_result(&mut self, res: DialogResult) {
         if let DialogResult::File(ref target, Some(ref p)) = res {
-            if matches!(target, DialogTarget::SaveOrganize(_))
+            let would_replace_pdf_source = matches!(
+                target,
+                DialogTarget::SaveOrganize(_) | DialogTarget::SaveSelectedPdf
+            );
+            let would_replace_text_source = matches!(target, DialogTarget::SaveSelectedText);
+            if (would_replace_pdf_source
+                || would_replace_text_source)
                 && self.single_pdf.as_ref().is_some_and(|input| {
-                    Self::paths_match(input, &Self::ensure_pdf_extension(p.clone()))
+                    let out_path = if would_replace_pdf_source {
+                        Self::ensure_pdf_extension(p.clone())
+                    } else {
+                        p.clone()
+                    };
+                    Self::paths_match(input, &out_path)
                 })
             {
                 self.status =
                     StatusMessage::Error("Choose a different filename to save a copy.".into());
                 return;
             }
-            if self.config.ask_before_overwrite
-                && Self::dialog_is_save_pdf(target)
-                && self.pending_overwrite.is_none()
-            {
-                let out = Self::ensure_pdf_extension(p.clone());
-                if out.exists() {
-                    let cloned_target = match target {
-                        DialogTarget::SaveSplit => DialogTarget::SaveSplit,
-                        DialogTarget::SaveMerge => DialogTarget::SaveMerge,
-                        DialogTarget::SaveCompress => DialogTarget::SaveCompress,
-                        DialogTarget::SaveOrganize(id) => DialogTarget::SaveOrganize(*id),
-                        DialogTarget::SaveRotate => DialogTarget::SaveRotate,
-                        DialogTarget::SaveRemove => DialogTarget::SaveRemove,
-                        DialogTarget::SaveExtract => DialogTarget::SaveExtract,
-                        DialogTarget::SaveSort => DialogTarget::SaveSort,
-                        DialogTarget::SaveImagesToPdf => DialogTarget::SaveImagesToPdf,
-                        DialogTarget::SaveWatermark => DialogTarget::SaveWatermark,
-                        DialogTarget::SavePageNumbers => DialogTarget::SavePageNumbers,
-                        DialogTarget::SaveOverlay => DialogTarget::SaveOverlay,
-                        DialogTarget::SaveSign => DialogTarget::SaveSign,
-                        DialogTarget::SaveCrop => DialogTarget::SaveCrop,
-                        DialogTarget::SaveNup => DialogTarget::SaveNup,
-                        DialogTarget::SavePageSize => DialogTarget::SavePageSize,
-                        DialogTarget::SaveFlatten => DialogTarget::SaveFlatten,
-                        DialogTarget::SaveRemoveMeta => DialogTarget::SaveRemoveMeta,
-                        DialogTarget::SaveEditMeta => DialogTarget::SaveEditMeta,
-                        DialogTarget::SaveBookmarks => DialogTarget::SaveBookmarks,
-                        DialogTarget::SaveProtect => DialogTarget::SaveProtect,
-                        DialogTarget::SaveUnlock => DialogTarget::SaveUnlock,
-                        DialogTarget::SaveRepair => DialogTarget::SaveRepair,
-                        DialogTarget::SaveWebOpt => DialogTarget::SaveWebOpt,
-                        DialogTarget::SaveRedact => DialogTarget::SaveRedact,
-                        _ => unreachable!(),
-                    };
-                    self.pending_overwrite = Some((cloned_target, out));
-                    return;
-                }
-            }
             self.note_used_dir(p);
+        }
+        if self.needs_overwrite_confirmation(&res) {
+            self.pending_overwrite = Some(res);
+            return;
         }
         self.execute_dialog_result(res);
     }
@@ -2012,7 +2287,7 @@ impl RustPdfApp {
             }
             DialogResult::File(DialogTarget::SinglePdf, Some(f)) => {
                 if matches!(self.active_tool, Tool::Home | Tool::Settings) {
-                    self.navigate_to(Tool::Organize);
+                    self.navigate_to(Tool::View);
                 }
                 self.load_single_pdf(f);
             }
@@ -2149,6 +2424,108 @@ impl RustPdfApp {
                         .map(|n| format!("Saved {} pages -> {}", n, out_work.display()))
                         .map_err(|e| e.to_string())
                     });
+                }
+            }
+            DialogResult::File(DialogTarget::SaveSelectedPdf, Some(raw_out)) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let out = Self::ensure_pdf_extension(raw_out);
+                    let out_work = out.clone();
+                    self.run_async("Exporting selected pages as PDF...", Some(out), move |cancel| {
+                        pdf_engine::transform_pages_cancellable(
+                            &input,
+                            &out_work,
+                            &ops,
+                            Some(&cancel),
+                        )
+                        .map(|n| format!("Exported {} selected pages -> {}", n, out_work.display()))
+                        .map_err(|e| e.to_string())
+                    });
+                }
+            }
+            DialogResult::File(
+                target @ (DialogTarget::SelectedImagesPngDir | DialogTarget::SelectedImagesJpgDir),
+                Some(dir),
+            ) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let format = match target {
+                        DialogTarget::SelectedImagesPngDir => {
+                            pdf_engine::ImageExportFormat::Png
+                        }
+                        _ => pdf_engine::ImageExportFormat::Jpg,
+                    };
+                    let dir_work = dir.clone();
+                    let dpi = 150;
+                    self.run_async(
+                        "Exporting selected pages as images...",
+                        Some(dir),
+                        move |cancel| {
+                            pdf_engine::pdf_pages_to_images_cancellable(
+                                &input,
+                                &dir_work,
+                                &ops,
+                                format,
+                                dpi,
+                                Some(&cancel),
+                            )
+                            .map(|n| {
+                                format!(
+                                    "Exported {} selected pages as {} images -> {}",
+                                    n,
+                                    format.ext(),
+                                    dir_work.display()
+                                )
+                            })
+                            .map_err(|e| e.to_string())
+                        },
+                    );
+                }
+            }
+            DialogResult::File(DialogTarget::SaveSelectedText, Some(raw_out)) => {
+                if let Some(input) = self.single_pdf.clone() {
+                    let ops = self.selected_page_transforms();
+                    if ops.is_empty() {
+                        self.status =
+                            StatusMessage::Error("Select at least one page to export.".into());
+                        return;
+                    }
+                    let mut out = raw_out;
+                    if out.extension().is_none() {
+                        out.set_extension("txt");
+                    }
+                    let out_work = out.clone();
+                    self.run_async(
+                        "Extracting text from selected pages...",
+                        Some(out),
+                        move |cancel| {
+                            pdf_engine::pdf_pages_to_text_cancellable(
+                                &input,
+                                &out_work,
+                                &ops,
+                                Some(&cancel),
+                            )
+                            .map(|(pages, chars)| {
+                                format!(
+                                    "Exported text from {} selected pages ({} chars) -> {}",
+                                    pages,
+                                    chars,
+                                    out_work.display()
+                                )
+                            })
+                            .map_err(|e| e.to_string())
+                        },
+                    );
                 }
             }
             DialogResult::File(DialogTarget::SaveRotate, Some(raw_out)) => {
@@ -2629,6 +3006,9 @@ impl RustPdfApp {
             self.history_back.push(self.active_tool);
             self.history_forward.clear();
             self.active_tool = tool;
+            if let Some(meta) = ALL_TOOLS.iter().find(|meta| meta.tool == tool) {
+                self.expanded_categories.insert(meta.cat);
+            }
             self.status = StatusMessage::Idle;
             self.last_output_path = None;
             if tool == Tool::RemovePages {
@@ -2644,6 +3024,7 @@ impl RustPdfApp {
                 self.recent_tools.insert(0, tool);
                 self.recent_tools.truncate(12);
                 self.sync_config_collections();
+                self.sync_config_expansion();
                 self.config.save();
             }
         }
@@ -2709,7 +3090,7 @@ impl RustPdfApp {
                     }
                     self.navigate_to(Tool::Merge);
                 } else if let Some(p) = pdfs.into_iter().next() {
-                    self.navigate_to(Tool::Organize);
+                    self.navigate_to(Tool::View);
                     self.load_single_pdf(p);
                 } else if !imgs.is_empty() {
                     for p in &imgs {
@@ -3225,15 +3606,16 @@ impl eframe::App for RustPdfApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep ThemeMode::System synchronized with OS preference
-        if self.config.theme_mode == crate::config::ThemeMode::System {
-            let sys_dark = ctx
-                .system_theme()
-                .map(|t| t == egui::Theme::Dark)
-                .unwrap_or(false);
-            if ctx.style().visuals.dark_mode != sys_dark {
-                theme::apply_studio_theme(ctx, sys_dark);
-            }
+        // egui picks its style from its own theme preference, so keep that
+        // preference (and the studio palette) aligned with the configured mode
+        // every frame. This also follows the OS while ThemeMode::System is set.
+        let sys_dark = ctx
+            .system_theme()
+            .map(|t| t == egui::Theme::Dark)
+            .unwrap_or(false);
+        let want_dark = self.config.theme_mode.resolve_dark(sys_dark);
+        if ctx.style().visuals.dark_mode != want_dark {
+            theme::apply_studio_theme(ctx, want_dark);
         }
         let t = theme::tokens(ctx);
 
@@ -3309,9 +3691,6 @@ impl eframe::App for RustPdfApp {
                     self.pick_single_pdf_async();
                 }
             } else if ctrl_o {
-                if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
-                    self.navigate_to(Tool::Organize);
-                }
                 self.pick_single_pdf_async();
             } else if ctrl_s {
                 self.trigger_active_tool_save();
@@ -3354,156 +3733,10 @@ impl eframe::App for RustPdfApp {
         }
         let viewer_fullscreen = self.active_tool == Tool::View && self.viewer.is_fullscreen();
 
-        // 1. Studio top bar with centered search and aligned utility controls
+        // 1. Left navigation sidebar: brand, search, expandable sections, pinned footer
         if !viewer_fullscreen {
-        egui::TopBottomPanel::top("top_bar").show_separator_line(false)
-            .exact_height(theme::TOPBAR_H)
-            .frame(
-                Frame::new()
-                    .fill(t.bg_topbar)
-                    .inner_margin(Margin::symmetric(
-                        if ctx.screen_rect().width() < 1120.0 { SP_16 as i8 } else { SP_32 as i8 },
-                        0,
-                    )),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let brand_size = Vec2::splat(40.0);
-                    let (brand_rect, brand_resp) = ui.allocate_exact_size(brand_size, Sense::click());
-                    ui.painter().rect_filled(
-                        brand_rect,
-                        CornerRadius::same(theme::RADIUS_CONTROL),
-                        t.accent,
-                    );
-                    icons::paint_icon_mono(
-                        ui.painter(),
-                        brand_rect.shrink(8.0),
-                        IconKind::RustPdfLogo,
-                        t.accent_fg,
-                    );
-                    if brand_resp
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("RustPDF — Home")
-                        .clicked()
-                    {
-                        self.home_filter = HomeFilter::All;
-                        self.navigate_to(Tool::Home);
-                    }
-                    ui.add_space(SP_8);
-                    let (wordmark, _) = ui.allocate_exact_size(Vec2::new(150.0, 40.0), Sense::hover());
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 9.0), egui::Align2::LEFT_CENTER, "RustPDF", theme::font_section_lg(), t.text_primary);
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 29.0), egui::Align2::LEFT_CENTER, "Offline PDF Studio", theme::font_caption(), t.text_secondary);
-
-                    // Centered search / command field
-                    let avail = ui.available_width();
-                    let right_cluster_w = 152.0;
-                    let compact_topbar = ctx.screen_rect().width() < 1120.0;
-                    let brand_block_w = if compact_topbar { 172.0 } else { 220.0 };
-                    let pill_w = if compact_topbar {
-                        (avail - right_cluster_w - brand_block_w - SP_12).clamp(120.0, 300.0)
-                    } else {
-                        (avail - right_cluster_w - brand_block_w - SP_24).clamp(180.0, 440.0)
-                    };
-                    let lead_space = ((avail - right_cluster_w - brand_block_w - pill_w) * 0.5)
-                        .max(if compact_topbar { SP_8 } else { SP_16 });
-                    ui.add_space(lead_space);
-                    Frame::new()
-                        .fill(t.surface_elevated)
-                        .stroke(t.hairline())
-                        .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
-                        .inner_margin(Margin::symmetric(SP_12 as i8, 6))
-                        .show(ui, |ui| {
-                            ui.set_width(pill_w);
-                            ui.horizontal(|ui| {
-                                let (irec, _) = ui.allocate_exact_size(
-                                    Vec2::splat(theme::ICON_NAV),
-                                    Sense::hover(),
-                                );
-                                icons::paint_ui_icon(
-                                    ui.painter(),
-                                    irec.shrink(1.0),
-                                    UiIcon::Search,
-                                    t.text_muted,
-                                );
-                                let te = egui::TextEdit::singleline(&mut self.search_query)
-                                    .id(egui::Id::new("home_search_input"))
-                                    .frame(false)
-                                    .text_color(t.text_primary)
-                                    .hint_text(format!(
-                                        "Search {} tools, files, or actions…",
-                                        ALL_TOOLS.len()
-                                    ))
-                                    .desired_width((pill_w - 90.0).max(80.0));
-                                let resp = ui.add(te);
-                                if resp.changed() && self.active_tool != Tool::Home {
-                                    self.navigate_to(Tool::Home);
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    Frame::new()
-                                        .fill(t.surface)
-                                        .stroke(t.hairline_soft())
-                                        .corner_radius(CornerRadius::same(4))
-                                        .inner_margin(Margin::symmetric(6, 2))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new("Ctrl K")
-                                                    .font(theme::font_micro())
-                                                    .color(t.text_secondary),
-                                            );
-                                        });
-                                });
-                            });
-                        });
-
-                    // Right cluster: vertically aligned Local dot + Settings (32px) + Help (32px)
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = SP_4;
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.show_shortcuts,
-                            true,
-                            false,
-                            "Keyboard shortcuts (?)",
-                            |painter, r, col| icons::paint_ui_icon(painter, r, UiIcon::Help, col),
-                        )
-                        .clicked()
-                        {
-                            self.show_shortcuts = !self.show_shortcuts;
-                        }
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.active_tool == Tool::Settings,
-                            true,
-                            false,
-                            "Settings",
-                            |painter, r, col| {
-                                icons::paint_ui_icon(painter, r, UiIcon::Settings, col)
-                            },
-                        )
-                        .clicked()
-                        {
-                            self.navigate_to(Tool::Settings);
-                        }
-                        ui.add_space(SP_8);
-                        ui.horizontal(|ui| {
-                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(dr.center(), 3.5, t.success);
-                            ui.label(theme::type_caption("Local", t)).on_hover_text(
-                                "All processing happens locally on your device. Zero data is uploaded.",
-                            );
-                        });
-                    });
-                });
-            });
-        }
-
-        // 3. Left navigation rail with clear active states and equal row heights
-        if !viewer_fullscreen {
-        let compact_sidebar = ctx.screen_rect().width() < 1040.0;
-            let sidebar_w = if compact_sidebar {
-                theme::SIDEBAR_RAIL_W
+            let sidebar_w = if ctx.screen_rect().width() < 1040.0 {
+                208.0
             } else {
                 theme::SIDEBAR_W
             };
@@ -3514,211 +3747,422 @@ impl eframe::App for RustPdfApp {
                 .frame(
                     Frame::new()
                         .fill(t.bg_sidebar)
-                        .inner_margin(Margin::symmetric(if compact_sidebar { 10 } else { 12 }, 16)),
+                        .inner_margin(Margin::symmetric(12, 12)),
                 )
                 .show(ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    let nav_row = |ui: &mut egui::Ui,
-                                   active: bool,
-                                   label: &str,
-                                   count: Option<usize>,
-                                   icon: LibraryIcon,
-                                   tint: Option<Color32>| {
-                        let (r, resp) = ui.allocate_exact_size(
-                            Vec2::new(ui.available_width(), 40.0),
-                            Sense::click(),
-                        );
-                        let p = ui.painter();
-                        let color = tint.unwrap_or(t.accent);
-                        let selected = ui_kit::lerp_color(
-                            t.bg_sidebar,
-                            color,
-                            if t.dark { 0.19 } else { 0.10 },
-                        );
-                        if active || resp.hovered() {
-                            p.rect_filled(r, 10, if active { selected } else { t.surface_subtle });
-                        }
-                        if resp.has_focus() {
-                            p.rect_stroke(r, 10, t.focus_ring(), StrokeKind::Inside);
-                        }
-                        let center = if compact_sidebar {
-                            r.center()
-                        } else {
-                            r.left_center() + Vec2::new(21.0, 0.0)
-                        };
-                        if tint.is_some() && !active && !compact_sidebar {
-                            p.rect_filled(
-                                Rect::from_center_size(center, Vec2::splat(29.0)),
-                                8,
-                                selected,
-                            );
-                        }
-                        icons::paint_library(
-                            p,
-                            center,
-                            icon,
-                            18.0,
-                            if active || tint.is_some() {
-                                color
-                            } else {
-                                t.text_secondary
-                            },
-                        );
-                        if !compact_sidebar {
-                            p.text(
-                                r.left_center() + Vec2::new(43.0, 0.0),
-                                egui::Align2::LEFT_CENTER,
-                                label,
-                                theme::font_body(),
-                                if active { color } else { t.text_primary },
-                            );
-                            if let Some(n) = count {
-                                let badge = Rect::from_center_size(
-                                    r.right_center() - Vec2::new(18.0, 0.0),
-                                    Vec2::new(23.0, 19.0),
-                                );
-                                p.rect_filled(
-                                    badge,
-                                    7,
-                                    if active { t.surface } else { t.surface_subtle },
-                                );
-                                p.text(
-                                    badge.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    n.to_string(),
-                                    theme::font_micro(),
-                                    if active { color } else { t.text_secondary },
-                                );
-                            }
-                        }
-                        let resp = if compact_sidebar {
-                            resp.on_hover_text(label)
-                        } else {
-                            resp
-                        };
-                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                    };
+                    ui.spacing_mut().item_spacing.y = 4.0;
 
-                    let home_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::All;
-                    if nav_row(ui, home_active, "Home", None, LibraryIcon::Home, None) {
+                    // Brand wordmark (returns Home)
+                    let (brand_rect, brand_resp) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 48.0),
+                        Sense::click(),
+                    );
+                    if brand_resp.hovered() {
+                        ui.painter().rect_filled(brand_rect, 9, t.surface_subtle);
+                    }
+                    let logo_rect = Rect::from_center_size(
+                        Pos2::new(brand_rect.left() + 17.0, brand_rect.center().y),
+                        Vec2::splat(30.0),
+                    );
+                    ui.painter().rect_filled(
+                        logo_rect,
+                        CornerRadius::same(theme::RADIUS_CONTROL),
+                        t.accent,
+                    );
+                    icons::paint_icon_mono(
+                        ui.painter(),
+                        logo_rect.shrink(6.0),
+                        IconKind::RustPdfLogo,
+                        t.accent_fg,
+                    );
+                    ui.painter().text(
+                        Pos2::new(logo_rect.right() + 10.0, brand_rect.center().y - 8.0),
+                        egui::Align2::LEFT_CENTER,
+                        "RustPDF",
+                        theme::font_section(),
+                        t.text_primary,
+                    );
+                    ui.painter().text(
+                        Pos2::new(logo_rect.right() + 10.0, brand_rect.center().y + 9.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Offline PDF Studio",
+                        theme::font_caption(),
+                        t.text_secondary,
+                    );
+                    if brand_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Home")
+                        .clicked()
+                    {
                         self.home_filter = HomeFilter::All;
                         self.search_query.clear();
                         self.navigate_to(Tool::Home);
                     }
 
-                    let fav_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Favorites;
-                    if nav_row(
-                        ui,
-                        fav_active,
-                        "Favorites",
-                        Some(self.favorites.len()),
-                        LibraryIcon::Star,
-                        None,
-                    ) {
-                        self.home_filter = HomeFilter::Favorites;
-                        self.search_query.clear();
-                        self.navigate_to(Tool::Home);
-                    }
-
-                    let rec_active =
-                        self.active_tool == Tool::Home && self.home_filter == HomeFilter::Recent;
-                    if nav_row(
-                        ui,
-                        rec_active,
-                        "Recent tools",
-                        Some(self.recent_tools.len()),
-                        LibraryIcon::Recent,
-                        None,
-                    ) {
-                        self.home_filter = HomeFilter::Recent;
-                        self.search_query.clear();
-                        self.navigate_to(Tool::Home);
-                    }
-
-                    ui.add_space(SP_20);
-                    if !compact_sidebar {
-                        ui.label(
-                            RichText::new("  TOOL LIBRARY")
-                                .font(theme::font_micro())
-                                .strong()
-                                .color(t.text_muted),
-                        );
-                        ui.add_space(SP_8);
-                    }
-                    for cat in [
-                        Category::Organize,
-                        Category::Convert,
-                        Category::Optimize,
-                        Category::Security,
-                    ] {
-                        let (icon, color) = cat.style(t.dark);
-                        let count = ALL_TOOLS.iter().filter(|m| m.cat == cat).count();
-                        let active = (self.active_tool == Tool::Home
-                            && self.home_filter == HomeFilter::Category(cat))
-                            || ALL_TOOLS
-                                .iter()
-                                .any(|m| m.cat == cat && m.tool == self.active_tool);
-                        if nav_row(
-                            ui,
-                            active,
-                            cat.title(),
-                            Some(count),
-                            icon,
-                            Some(color),
-                        ) {
-                            self.home_filter = HomeFilter::Category(cat);
-                            self.search_query.clear();
+                    // Search field (also focused by Ctrl+K)
+                    let mut search_changed = false;
+                    Frame::new()
+                        .fill(t.surface)
+                        .stroke(t.hairline())
+                        .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
+                        .inner_margin(Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (ir, _) = ui.allocate_exact_size(
+                                    Vec2::splat(theme::ICON_SM),
+                                    Sense::hover(),
+                                );
+                                icons::paint_ui_icon(ui.painter(), ir, UiIcon::Search, t.text_muted);
+                                ui.add_space(2.0);
+                                let resp = ui.add(
+                                    egui::TextEdit::singleline(&mut self.search_query)
+                                        .id(egui::Id::new("home_search_input"))
+                                        .frame(false)
+                                        .text_color(t.text_primary)
+                                        .hint_text("Search tools...")
+                                        .desired_width(ui.available_width()),
+                                );
+                                search_changed = resp.changed();
+                            });
+                        });
+                    if search_changed {
+                        self.home_filter = HomeFilter::All;
+                        if self.active_tool != Tool::Home {
                             self.navigate_to(Tool::Home);
                         }
                     }
 
-                    ui.add_space(SP_12);
-                    let (sep, _) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-                    ui.painter().rect_filled(sep, 0.0, t.border);
-                    ui.add_space(SP_12);
-
-                    let batch_count = if self.batch_files.is_empty() {
-                        None
-                    } else {
-                        Some(self.batch_files.len())
-                    };
-                    if nav_row(
-                        ui,
-                        self.active_tool == Tool::Batch,
-                        "Batch",
-                        batch_count,
-                        LibraryIcon::Batch,
-                        None,
-                    ) {
-                        self.navigate_to(Tool::Batch);
-                    }
-
-                    if nav_row(
-                        ui,
-                        self.active_tool == Tool::Settings,
-                        "Settings",
-                        None,
-                        LibraryIcon::Settings,
-                        None,
-                    ) {
-                        self.navigate_to(Tool::Settings);
-                    }
-
-                    if !compact_sidebar && ui.available_height() > 40.0 {
-                        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    egui::TopBottomPanel::bottom("sidebar_local_device_note")
+                        .show_separator_line(false)
+                        .frame(
+                            Frame::new()
+                                .fill(t.bg_sidebar)
+                                .inner_margin(Margin::symmetric(0, 4)),
+                        )
+                        .show_inside(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add_space(SP_4);
                                 let (r, _) =
                                     ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
-                                icons::paint_ui_icon(ui.painter(), r, UiIcon::Shield, t.success);
-                                ui.label(theme::type_caption("Files stay on this device", t));
+                                icons::paint_ui_icon(
+                                    ui.painter(),
+                                    r,
+                                    UiIcon::Shield,
+                                    t.success,
+                                );
+                                ui.label(theme::type_caption("Files stay on this device", t))
+                                    .on_hover_text(
+                                        "All processing happens locally on your device. Zero data is uploaded.",
+                                    );
                             });
                         });
-                    }
+
+                    let nav_h = (ui.available_height() - SP_4 as f32).max(160.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("studio_sidebar_scroll")
+                        .auto_shrink([false, false])
+                        .max_height(nav_h)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+
+                            let home_active = self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::All;
+                            if sidebar_row(
+                                ui,
+                                home_active,
+                                "Home",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Home),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.home_filter = HomeFilter::All;
+                                self.search_query.clear();
+                                self.navigate_to(Tool::Home);
+                            }
+
+                            let fav_active = (self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::Favorites)
+                                || self.favorites.contains(&self.active_tool);
+                            let fav_expanded = self.favorites_expanded;
+                            let fav_items: Vec<_> = ALL_TOOLS
+                                .iter()
+                                .filter(|m| self.favorites.contains(&m.tool))
+                                .collect();
+                            let fav_resp = sidebar_row(
+                                ui,
+                                fav_active,
+                                "Favorites",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Star),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            );
+                            paint_sidebar_expand_details(
+                                ui,
+                                fav_resp.rect,
+                                fav_items.len(),
+                                fav_expanded,
+                            );
+                            if fav_resp
+                                .on_hover_text(if fav_expanded {
+                                    "Collapse section"
+                                } else {
+                                    "Expand section"
+                                })
+                                .clicked()
+                            {
+                                self.set_favorites_expanded(!fav_expanded);
+                            }
+                            if self.favorites_expanded {
+                                for meta in fav_items {
+                                    let tool_resp = sidebar_row(
+                                        ui,
+                                        self.active_tool == meta.tool,
+                                        meta.title,
+                                        None,
+                                        SidebarIconKind::Tool(meta.icon),
+                                        Some(t.accent),
+                                        30.0,
+                                        14.0,
+                                        theme::font_caption(),
+                                    )
+                                    .on_hover_text(meta.desc);
+                                    if tool_resp.clicked() {
+                                        self.search_query.clear();
+                                        self.navigate_to(meta.tool);
+                                    }
+                                }
+                                ui.add_space(SP_4);
+                            }
+
+                            let rec_active = (self.active_tool == Tool::Home
+                                && self.home_filter == HomeFilter::Recent)
+                                || self.recent_tools.contains(&self.active_tool);
+                            let rec_expanded = self.recent_expanded;
+                            let rec_items: Vec<_> = self
+                                .recent_tools
+                                .iter()
+                                .filter_map(|tool| ALL_TOOLS.iter().find(|m| m.tool == *tool))
+                                .collect();
+                            let rec_resp = sidebar_row(
+                                ui,
+                                rec_active,
+                                "Recent tools",
+                                None,
+                                SidebarIconKind::Library(LibraryIcon::Recent),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            );
+                            paint_sidebar_expand_details(
+                                ui,
+                                rec_resp.rect,
+                                rec_items.len(),
+                                rec_expanded,
+                            );
+                            if rec_resp
+                                .on_hover_text(if rec_expanded {
+                                    "Collapse section"
+                                } else {
+                                    "Expand section"
+                                })
+                                .clicked()
+                            {
+                                self.set_recent_expanded(!rec_expanded);
+                            }
+                            if self.recent_expanded {
+                                for meta in rec_items {
+                                    let tool_resp = sidebar_row(
+                                        ui,
+                                        self.active_tool == meta.tool,
+                                        meta.title,
+                                        None,
+                                        SidebarIconKind::Tool(meta.icon),
+                                        Some(t.accent),
+                                        30.0,
+                                        14.0,
+                                        theme::font_caption(),
+                                    )
+                                    .on_hover_text(meta.desc);
+                                    if tool_resp.clicked() {
+                                        self.search_query.clear();
+                                        self.navigate_to(meta.tool);
+                                    }
+                                }
+                                ui.add_space(SP_4);
+                            }
+
+                            ui.add_space(SP_12);
+                            ui.label(
+                                RichText::new("  TOOL LIBRARY")
+                                    .font(theme::font_micro())
+                                    .strong()
+                                    .color(t.text_muted),
+                            );
+                            ui.add_space(2.0);
+
+                            for cat in [
+                                Category::Organize,
+                                Category::Convert,
+                                Category::Optimize,
+                                Category::Security,
+                            ] {
+                                let (icon, color) = cat.style(t.dark);
+                                let expanded = self.expanded_categories.contains(&cat);
+                                let active_in_cat = (self.active_tool == Tool::Home
+                                    && self.home_filter == HomeFilter::Category(cat))
+                                    || ALL_TOOLS.iter().any(|meta| {
+                                        meta.cat == cat && meta.tool == self.active_tool
+                                    });
+                                let cat_resp = sidebar_row(
+                                    ui,
+                                    active_in_cat,
+                                    cat.title(),
+                                    None,
+                                    SidebarIconKind::Library(icon),
+                                    Some(color),
+                                    38.0,
+                                    0.0,
+                                    theme::font_body(),
+                                );
+                                {
+                                    let p = ui.painter();
+                                    let count = ALL_TOOLS
+                                        .iter()
+                                        .filter(|meta| meta.cat == cat)
+                                        .count();
+                                    p.text(
+                                        Pos2::new(
+                                            cat_resp.rect.right() - 30.0,
+                                            cat_resp.rect.center().y,
+                                        ),
+                                        egui::Align2::RIGHT_CENTER,
+                                        count.to_string(),
+                                        theme::font_micro(),
+                                        t.text_muted,
+                                    );
+                                    let chev = Rect::from_center_size(
+                                        Pos2::new(
+                                            cat_resp.rect.right() - 13.0,
+                                            cat_resp.rect.center().y,
+                                        ),
+                                        Vec2::splat(15.0),
+                                    );
+                                    icons::paint_ui_icon(
+                                        p,
+                                        chev,
+                                        if expanded {
+                                            UiIcon::ChevronDown
+                                        } else {
+                                            UiIcon::ChevronRight
+                                        },
+                                        t.text_secondary,
+                                    );
+                                }
+                                if cat_resp
+                                    .on_hover_text(if expanded {
+                                        "Collapse section"
+                                    } else {
+                                        "Expand section"
+                                    })
+                                    .clicked()
+                                {
+                                    self.set_category_expanded(cat, !expanded);
+                                }
+                                if self.expanded_categories.contains(&cat) {
+                                    for meta in ALL_TOOLS.iter().filter(|m| m.cat == cat) {
+                                        let tool_active = self.active_tool == meta.tool;
+                                        let tool_resp = sidebar_row(
+                                            ui,
+                                            tool_active,
+                                            meta.title,
+                                            None,
+                                            SidebarIconKind::Tool(meta.icon),
+                                            Some(color),
+                                            30.0,
+                                            14.0,
+                                            theme::font_caption(),
+                                        )
+                                        .on_hover_text(meta.desc);
+                                        if tool_resp.clicked() {
+                                            self.search_query.clear();
+                                            self.navigate_to(meta.tool);
+                                        }
+                                    }
+                                    ui.add_space(SP_4);
+                                }
+                            }
+
+                            ui.add_space(SP_8);
+                            let (sep, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 1.0),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(sep, 0.0, t.border);
+                            ui.add_space(SP_8);
+
+                            let batch_count = if self.batch_files.is_empty() {
+                                None
+                            } else {
+                                Some(self.batch_files.len())
+                            };
+                            if sidebar_row(
+                                ui,
+                                self.active_tool == Tool::Batch,
+                                "Batch",
+                                batch_count,
+                                SidebarIconKind::Library(LibraryIcon::Batch),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.navigate_to(Tool::Batch);
+                            }
+
+                            if sidebar_row(
+                                ui,
+                                self.active_tool == Tool::Settings,
+                                "Settings",
+                                None,
+                                SidebarIconKind::Ui(UiIcon::Settings),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .clicked()
+                            {
+                                self.navigate_to(Tool::Settings);
+                            }
+
+                            if sidebar_row(
+                                ui,
+                                self.show_shortcuts,
+                                "Keyboard shortcuts",
+                                None,
+                                SidebarIconKind::Ui(UiIcon::Help),
+                                None,
+                                38.0,
+                                0.0,
+                                theme::font_body(),
+                            )
+                            .on_hover_text("Show keyboard shortcuts (?)")
+                            .clicked()
+                            {
+                                self.show_shortcuts = !self.show_shortcuts;
+                            }
+                        });
                 });
         }
 
@@ -3873,27 +4317,55 @@ impl eframe::App for RustPdfApp {
             }
         }
 
-        // 7. Overwrite Confirmation Dialog (when ask_before_overwrite is enabled)
-        if let Some((target, out_path)) = self.pending_overwrite.take() {
-            let fname = out_path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("file.pdf")
-                .to_string();
-            match ui_kit::confirm_dialog(
-                ctx,
-                "confirm_overwrite_modal",
-                "Overwrite existing file?",
-                &format!("'{}' already exists. Do you want to replace it?", fname),
-                "Overwrite",
-                true,
-            ) {
-                ui_kit::ConfirmOutcome::Confirmed => {
-                    self.execute_dialog_result(DialogResult::File(target, Some(out_path)));
-                }
-                ui_kit::ConfirmOutcome::Cancelled => {}
-                ui_kit::ConfirmOutcome::None => {
-                    self.pending_overwrite = Some((target, out_path));
+        // 7. File Overwrite Confirmation
+        if let Some(res) = self.pending_overwrite.take() {
+            let path = match &res {
+                DialogResult::File(_, Some(path)) => path.clone(),
+                _ => PathBuf::new(),
+            };
+            if path.as_os_str().is_empty() {
+                self.pending_overwrite = Some(res);
+            } else {
+                let fname = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("file.pdf")
+                    .to_string();
+                let is_original =
+                    matches!(&res, DialogResult::File(DialogTarget::SaveOriginal(_), _));
+                let title = if is_original {
+                    "Replace original PDF?"
+                } else {
+                    "Overwrite existing file?"
+                };
+                let detail = if is_original {
+                    format!(
+                        "'{}' already exists. Organize will overwrite it with the current page order and rotations.",
+                        fname
+                    )
+                } else {
+                    format!("'{}' already exists. Continue and replace it?", fname)
+                };
+                let action = if is_original {
+                    "Replace original"
+                } else {
+                    "Overwrite"
+                };
+                match ui_kit::confirm_dialog(
+                    ctx,
+                    "confirm_overwrite_modal",
+                    title,
+                    &detail,
+                    action,
+                    true,
+                ) {
+                    ui_kit::ConfirmOutcome::Confirmed => {
+                        self.execute_dialog_result(res);
+                    }
+                    ui_kit::ConfirmOutcome::Cancelled => {}
+                    ui_kit::ConfirmOutcome::None => {
+                        self.pending_overwrite = Some(res);
+                    }
                 }
             }
         }
@@ -4033,6 +4505,9 @@ impl eframe::App for RustPdfApp {
                 t.text_secondary,
             );
         }
+
+        // 11. Floating dismissible status notification (save completion, errors, info)
+        self.ui_status_overlay(ctx);
     }
 }
 
@@ -4112,16 +4587,12 @@ impl RustPdfApp {
                     ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(right_w);
                     right_fn(self, ui, right_w);
-                    ui.add_space(12.0);
-                    self.ui_status_banner(ui, right_w);
                 });
             });
         } else {
             left_fn(self, ui, avail_w);
             ui.add_space(SP_12);
             right_fn(self, ui, avail_w);
-            ui.add_space(12.0);
-            self.ui_status_banner(ui, avail_w);
         }
     }
 
@@ -4951,99 +5422,152 @@ impl RustPdfApp {
         }
     }
 
-    fn ui_status_banner(&mut self, ui: &mut egui::Ui, _width: f32) {
+    fn ui_status_overlay(&mut self, ctx: &egui::Context) {
+        let status = self.status.clone();
+        if matches!(status, StatusMessage::Idle) {
+            return;
+        }
+        let t = theme::tokens(ctx);
+        let screen = ctx.screen_rect();
+        let width = (screen.width() * 0.36).clamp(310.0, 440.0);
+        let out_path = self.last_output_path.clone();
         let mut clear_status = false;
         let mut jump_repair = false;
-        match self.status.clone() {
-            StatusMessage::Idle => {}
-            StatusMessage::Info(msg) => {
-                ui_kit::status_banner(ui, ToastKind::Info, &msg, "", |ui| {
-                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                        clear_status = true;
-                    }
-                });
-            }
-            StatusMessage::Success(msg) => {
-                let out_path = self.last_output_path.clone();
-                ui_kit::status_banner(ui, ToastKind::Success, "Done", &msg, |ui| {
-                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                        clear_status = true;
-                    }
-                    if let Some(ref p) = out_path {
-                        if ui_kit::secondary_button(ui, "Open Folder", true).clicked() {
-                            #[cfg(windows)]
-                            {
-                                if p.is_dir() {
-                                    let _ =
-                                        std::process::Command::new("explorer.exe").arg(p).spawn();
-                                } else {
-                                    let _ = std::process::Command::new("explorer.exe")
-                                        .arg(format!("/select,{}", p.display()))
-                                        .spawn();
-                                }
-                            }
-                            #[cfg(not(windows))]
-                            {
-                                let dir = if p.is_dir() {
-                                    p.as_path()
-                                } else {
-                                    p.parent().unwrap_or(p.as_path())
-                                };
-                                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-                            }
-                        }
-                        if !p.is_dir()
-                            && ui_kit::primary_button(ui, "Open File", true, false).clicked()
-                        {
-                            #[cfg(windows)]
-                            {
-                                let _ = std::process::Command::new("cmd")
-                                    .args(["/C", "start", "", &p.to_string_lossy()])
-                                    .spawn();
-                            }
-                            #[cfg(not(windows))]
-                            {
-                                let _ = std::process::Command::new("xdg-open").arg(p).spawn();
-                            }
-                        }
-                    }
-                });
-            }
-            StatusMessage::Error(err) => {
-                let friendly = crate::config::friendly_error_message(&err);
-                let is_corrupt = {
-                    let l = err.to_ascii_lowercase();
-                    l.contains("corrupt")
-                        || l.contains("xref")
-                        || l.contains("trailer")
-                        || l.contains("malformed")
-                        || l.contains("eof")
-                };
-                if self.last_error_raw.as_deref() != Some(err.as_str()) {
-                    crate::config::append_log(self.config.enable_local_log, "ERROR", &err);
-                    self.last_error_raw = Some(err.clone());
-                }
-                ui_kit::status_banner(
-                    ui,
-                    ToastKind::Error,
-                    "Something went wrong",
-                    &friendly,
-                    |ui| {
-                        if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
-                            clear_status = true;
-                        }
-                        if ui_kit::secondary_button(ui, "Copy details", true).clicked() {
-                            ui.ctx().copy_text(err.clone());
-                        }
-                        if is_corrupt
-                            && ui_kit::primary_button(ui, "Open Repair PDF", true, false).clicked()
-                        {
-                            jump_repair = true;
-                        }
-                    },
-                );
+
+        if let StatusMessage::Error(err) = &self.status {
+            if self.last_error_raw.as_deref() != Some(err.as_str()) {
+                crate::config::append_log(self.config.enable_local_log, "ERROR", err);
+                self.last_error_raw = Some(err.clone());
             }
         }
+
+        egui::Area::new(egui::Id::new("status_notification_overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, -20.0))
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(t.surface)
+                    .stroke(t.hairline())
+                    .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
+                    .shadow(t.shadow_modal())
+                    .inner_margin(Margin::same(SP_8 as i8))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        match &status {
+                            StatusMessage::Idle => {}
+                            StatusMessage::Info(msg) => {
+                                ui_kit::status_banner(ui, ToastKind::Info, msg, "", |ui| {
+                                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
+                                        clear_status = true;
+                                    }
+                                });
+                            }
+                            StatusMessage::Success(msg) => {
+                                ui_kit::status_banner(ui, ToastKind::Success, "Done", msg, |ui| {
+                                    if ui_kit::ghost_button(ui, "Dismiss", false, true).clicked() {
+                                        clear_status = true;
+                                    }
+                                    if let Some(ref p) = out_path {
+                                        if ui_kit::secondary_button(ui, "Open Folder", true)
+                                            .clicked()
+                                        {
+                                            #[cfg(windows)]
+                                            {
+                                                if p.is_dir() {
+                                                    let _ = std::process::Command::new(
+                                                        "explorer.exe",
+                                                    )
+                                                    .arg(p)
+                                                    .spawn();
+                                                } else {
+                                                    let _ = std::process::Command::new(
+                                                        "explorer.exe",
+                                                    )
+                                                    .arg(format!("/select,{}", p.display()))
+                                                    .spawn();
+                                                }
+                                            }
+                                            #[cfg(not(windows))]
+                                            {
+                                                let dir = if p.is_dir() {
+                                                    p.as_path()
+                                                } else {
+                                                    p.parent().unwrap_or(p.as_path())
+                                                };
+                                                let _ = std::process::Command::new("xdg-open")
+                                                    .arg(dir)
+                                                    .spawn();
+                                            }
+                                        }
+                                        if !p.is_dir()
+                                            && ui_kit::primary_button(ui, "Open File", true, false)
+                                                .clicked()
+                                        {
+                                            #[cfg(windows)]
+                                            {
+                                                let _ = std::process::Command::new("cmd")
+                                                    .args([
+                                                        "/C",
+                                                        "start",
+                                                        "",
+                                                        &p.to_string_lossy(),
+                                                    ])
+                                                    .spawn();
+                                            }
+                                            #[cfg(not(windows))]
+                                            {
+                                                let _ = std::process::Command::new("xdg-open")
+                                                    .arg(p)
+                                                    .spawn();
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            StatusMessage::Error(err) => {
+                                let friendly = crate::config::friendly_error_message(err);
+                                let is_corrupt = {
+                                    let l = err.to_ascii_lowercase();
+                                    l.contains("corrupt")
+                                        || l.contains("xref")
+                                        || l.contains("trailer")
+                                        || l.contains("malformed")
+                                        || l.contains("eof")
+                                };
+                                ui_kit::status_banner(
+                                    ui,
+                                    ToastKind::Error,
+                                    "Something went wrong",
+                                    &friendly,
+                                    |ui| {
+                                        if ui_kit::ghost_button(ui, "Dismiss", false, true)
+                                            .clicked()
+                                        {
+                                            clear_status = true;
+                                        }
+                                        if ui_kit::secondary_button(ui, "Copy details", true)
+                                            .clicked()
+                                        {
+                                            ui.ctx().copy_text(err.clone());
+                                        }
+                                        if is_corrupt
+                                            && ui_kit::primary_button(
+                                                ui,
+                                                "Open Repair PDF",
+                                                true,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            jump_repair = true;
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    });
+            });
+
         if jump_repair {
             self.navigate_to(Tool::Repair);
         }
@@ -5122,11 +5646,6 @@ impl RustPdfApp {
     fn ui_home(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
         let avail_w = ui.available_width();
-
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, avail_w);
-            ui.add_space(SP_20);
-        }
 
         let q = self.search_query.trim().to_ascii_lowercase();
         let dashboard = q.is_empty() && self.home_filter == HomeFilter::All;
@@ -5289,7 +5808,7 @@ impl RustPdfApp {
                         self.config.save();
                     }
                     if let Some(p) = open_file {
-                        self.navigate_to(Tool::Organize);
+                        self.navigate_to(Tool::View);
                         self.load_single_pdf(p);
                     }
                 });
@@ -5425,10 +5944,6 @@ impl RustPdfApp {
             "Combine multiple PDFs into one document.",
         );
         ui.add_space(SP_16);
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(SP_12);
-        }
 
         let files_snapshot = self.merge_files.clone();
         for p in &files_snapshot {
@@ -6120,11 +6635,6 @@ impl RustPdfApp {
         }
         ui.add_space(crate::theme::SP_12);
 
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(crate::theme::SP_12);
-        }
-
         // Spacebar large preview modal for selected page
         let space_pressed =
             !ui.ctx().wants_keyboard_input() && ui.ctx().input(|i| i.key_pressed(egui::Key::Space));
@@ -6164,6 +6674,7 @@ impl RustPdfApp {
                     let mut bulk_del = false;
                     let mut do_undo = false;
                     let mut do_redo = false;
+                    let mut export_action: Option<SelectedExportAction> = None;
 
                     crate::ui_kit::toolbar(ui, |ui| {
                         let all = sel_count > 0 && sel_count == self.organize_pages.len();
@@ -6236,6 +6747,33 @@ impl RustPdfApp {
                                 true,
                                 true,
                             );
+                            ui.menu_button("Export", |ui| {
+                                if ui
+                                    .button("Export Selected Pages as PDF")
+                                    .on_hover_text("Save the selected pages in their current order as a new PDF")
+                                    .clicked()
+                                {
+                                    export_action = Some(SelectedExportAction::Pdf);
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                ui.menu_button("Other formats", |ui| {
+                                    if ui.button("Images (PNG)").clicked() {
+                                        export_action = Some(SelectedExportAction::PngImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Images (JPG)").clicked() {
+                                        export_action = Some(SelectedExportAction::JpgImages);
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Text (.txt)").clicked() {
+                                        export_action = Some(SelectedExportAction::Text);
+                                        ui.close_menu();
+                                    }
+                                });
+                            })
+                            .response
+                            .on_hover_text("Export selected pages");
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             do_redo =
@@ -6245,7 +6783,9 @@ impl RustPdfApp {
                         });
                     });
 
-                    if do_undo {
+                    if let Some(act) = export_action {
+                        self.start_selected_export(act);
+                    } else if do_undo {
                         if let Some(prev) = self.organize_undo.pop() {
                             self.organize_redo.push(self.organize_pages.clone());
                             self.organize_pages = prev;
@@ -6334,7 +6874,11 @@ impl RustPdfApp {
                                             let tex = self.lazy_page_tex(tex_idx, thumb_px);
                                             let selected = self.organize_selected.contains(&i)
                                                 || (self.organize_selected.is_empty() && self.preview_page_idx == i);
-                                            let is_dragging = self.organize_drag_idx == Some(i);
+                                            let is_dragging = self.organize_drag_idx == Some(i)
+                                                || (self.organize_selected.contains(&i)
+                                                    && self
+                                                        .organize_drag_idx
+                                                        .is_some_and(|d| self.organize_selected.contains(&d)));
 
                                             let out = ui_kit::thumbnail_tile(
                                                 ui,
@@ -6420,15 +6964,22 @@ impl RustPdfApp {
                         }
                         self.preview_page_idx = ci;
                     }
-                    if let Some((from, to)) = drag_move.filter(|(from, _)| *from < self.organize_pages.len()) {
-                        self.push_organize_undo();
-                        let item = self.organize_pages.remove(from);
-                        let insert_at = to.min(self.organize_pages.len());
-                        self.organize_pages.insert(insert_at, item);
-                        self.preview_page_idx = insert_at;
-                        self.organize_selected.clear();
-                        self.organize_selected.insert(insert_at);
-                        self.organize_last_anchor = Some(insert_at);
+                    if let Some((from, to)) = drag_move {
+                        let before = self.organize_pages.clone();
+                        if let Some(insert_at) = reorder_organize_pages(
+                            &mut self.organize_pages,
+                            &mut self.organize_selected,
+                            from,
+                            to,
+                        ) {
+                            self.organize_undo.push(before);
+                            if self.organize_undo.len() > 50 {
+                                self.organize_undo.remove(0);
+                            }
+                            self.organize_redo.clear();
+                            self.preview_page_idx = insert_at;
+                            self.organize_last_anchor = Some(insert_at);
+                        }
                     } else if let Some((i, d)) = rot_delta {
                         self.push_organize_undo();
                         self.preview_page_idx = i;
@@ -7959,10 +8510,6 @@ impl RustPdfApp {
             "Run the same PDF task on multiple files at once.",
         );
         ui.add_space(SP_16);
-        if !matches!(self.status, StatusMessage::Idle) {
-            self.ui_status_banner(ui, ui.available_width());
-            ui.add_space(SP_12);
-        }
 
         // Tool selector bar matching reference
         let batch_tools = [
@@ -8618,6 +9165,54 @@ impl RustPdfApp {
             return;
         }
         self.sync_viewer_with_active_pdf();
+        if !self.viewer.is_fullscreen() {
+            ui_kit::tool_header(
+                ui,
+                IconKind::View,
+                "View PDF",
+                "Read the active PDF with continuous scrolling, zoom, rotation, and table of contents.",
+            );
+            ui.add_space(SP_12);
+            let path = self
+                .single_pdf
+                .clone()
+                .or_else(|| self.viewer.path().map(|p| p.to_path_buf()));
+            if let Some(path) = path {
+                let fname = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("document.pdf");
+                let meta_line = if self.pending_inspect.is_some() {
+                    "Inspecting...".to_string()
+                } else if let Some(info) = &self.single_info {
+                    let enc = if info.is_encrypted {
+                        " \u{2022} Encrypted"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{} page{} \u{2022} {} \u{2022} v{}{}",
+                        info.page_count,
+                        if info.page_count == 1 { "" } else { "s" },
+                        pdf_engine::format_bytes(info.file_size_bytes),
+                        info.version,
+                        enc
+                    )
+                } else {
+                    String::new()
+                };
+                let (change, clear) = ui_kit::file_header(ui, fname, &meta_line);
+                if change {
+                    self.pick_single_pdf_async();
+                    return;
+                }
+                if clear {
+                    self.clear_single_pdf();
+                    return;
+                }
+                ui.add_space(SP_12);
+            }
+        }
         let allow_shortcuts = !self.show_shortcuts
             && !self.is_busy()
             && self.pending_overwrite.is_none()
@@ -9186,6 +9781,42 @@ fn tool_layouts_fit_workspace() {
 
 #[cfg(test)]
 #[test]
+fn organize_group_drag_moves_all_selected_pages() {
+    let make = |n: usize| -> Vec<PageTransform> {
+        (1..=n)
+            .map(|p| PageTransform {
+                original_page: p as u32,
+                rotation_delta: 0,
+            })
+            .collect()
+    };
+    let order = |pages: &[PageTransform]| -> Vec<u32> {
+        pages.iter().map(|p| p.original_page).collect()
+    };
+
+    let mut pages = make(5);
+    let mut selected: HashSet<usize> = [1, 3].into_iter().collect();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut selected, 1, 4), Some(3));
+    assert_eq!(order(&pages), vec![1, 3, 5, 2, 4]);
+    let mut sel: Vec<usize> = selected.iter().copied().collect();
+    sel.sort_unstable();
+    assert_eq!(sel, vec![3, 4]);
+
+    let before = order(&pages);
+    let mut inside = selected.clone();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut inside, 3, 4), None);
+    assert_eq!(order(&pages), before);
+    assert_eq!(inside, selected);
+
+    let mut single_sel: HashSet<usize> = [0, 2].into_iter().collect();
+    assert_eq!(reorder_organize_pages(&mut pages, &mut single_sel, 1, 0), Some(0));
+    assert_eq!(order(&pages), vec![3, 1, 5, 2, 4]);
+    assert_eq!(single_sel, HashSet::from([0]));
+    assert_eq!(reorder_organize_pages(&mut pages, &mut single_sel, 0, 0), None);
+}
+
+#[cfg(test)]
+#[test]
 fn recent_picker_and_organize_save_paths() {
     fn finish(app: &mut RustPdfApp) {
         let ctx = egui::Context::default();
@@ -9203,22 +9834,22 @@ fn recent_picker_and_organize_save_paths() {
     let original = std::fs::read(&input).unwrap();
     let mut app = RustPdfApp::default();
     app.config.recent_files = vec![input.clone()];
-    app.config.ask_before_overwrite = false;
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SinglePdf,
         Some(input.clone()),
     ));
     finish(&mut app);
-    assert_eq!(app.active_tool, Tool::Organize);
+    assert_eq!(app.active_tool, Tool::View);
     assert_eq!(app.organize_pages.len(), 3);
     assert_eq!(app.config.recent_files.len(), 1);
+    app.navigate_to(Tool::Organize);
     app.organize_pages.swap(0, 2);
     let id = app.active_doc_request_id;
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SaveOrganize(id),
         Some(input.clone()),
     ));
-    assert!(app.processing.is_none() && app.pending_overwrite.is_none());
+    assert!(app.processing.is_none());
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SaveOrganize(id),
         Some(copy.clone()),
@@ -9233,10 +9864,142 @@ fn recent_picker_and_organize_save_paths() {
     };
     assert!(first_page(&copy).contains("Original 3"));
     app.trigger_active_tool_save();
-    let (target, path) = app.pending_overwrite.take().unwrap();
+    let pending = app.pending_overwrite.take().unwrap();
     assert!(std::fs::read(&input).unwrap() == original);
-    app.execute_dialog_result(DialogResult::File(target, Some(path)));
+    app.execute_dialog_result(pending);
     finish(&mut app);
+    assert!(matches!(app.status, StatusMessage::Success(_)));
+    assert!(std::fs::read(&input).unwrap() != original);
     assert!(first_page(&input).contains("Original 3"));
     assert_eq!(app.organize_pages[0].original_page, 1);
+}
+
+#[cfg(test)]
+#[test]
+fn native_save_results_do_not_add_duplicate_confirmation() {
+    let dir = crate::tests::TempDirGuard::new("overwrite_guard");
+    let pdf_out = dir.join("existing.pdf");
+    let txt_out = dir.join("existing.txt");
+    std::fs::write(&pdf_out, b"old pdf").unwrap();
+    std::fs::write(&txt_out, b"old text").unwrap();
+
+    let mut app = RustPdfApp::default();
+    assert!(app.config.ask_before_overwrite);
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveCompress,
+        Some(pdf_out.clone()),
+    ));
+    assert!(app.pending_overwrite.is_none());
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedText,
+        Some(txt_out.clone()),
+    ));
+    assert!(app.pending_overwrite.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn direct_save_original_still_asks_before_overwrite() {
+    let dir = crate::tests::TempDirGuard::new("save_original_guard");
+    let target = dir.join("original.pdf");
+    std::fs::write(&target, b"keep me").unwrap();
+
+    let mut app = RustPdfApp::default();
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveOriginal(1),
+        Some(target.clone()),
+    ));
+    assert!(
+        app.pending_overwrite.is_some(),
+        "the direct save has no native picker, so the app must confirm"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+
+    app.pending_overwrite = None;
+    app.config.ask_before_overwrite = false;
+    let res = DialogResult::File(DialogTarget::SaveOriginal(2), Some(target.clone()));
+    assert!(!app.needs_overwrite_confirmation(&res));
+}
+
+#[cfg(test)]
+#[test]
+fn organize_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("organize_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveOrganize(7),
+        Some(input.clone()),
+    ));
+    assert_source_pdf_untouched(&app, &input, &original);
+}
+
+#[cfg(test)]
+fn organize_app_with_selection(input: &Path) -> RustPdfApp {
+    crate::tests::p2_make_pdf(input, 3, "Selected Source");
+
+    let ctx = egui::Context::default();
+    let mut app = RustPdfApp::default();
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SinglePdf,
+        Some(input.to_path_buf()),
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while app.processing.is_some() || app.pending_inspect.is_some() {
+        assert!(Instant::now() < deadline);
+        app.poll_background(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.navigate_to(Tool::Organize);
+    app.organize_selected.insert(0);
+    app
+}
+
+#[cfg(test)]
+fn assert_source_pdf_untouched(app: &RustPdfApp, input: &Path, original: &[u8]) {
+    assert!(app.processing.is_none());
+    assert!(app.pending_overwrite.is_none());
+    assert!(
+        matches!(app.status, StatusMessage::Error(ref msg)
+            if msg.contains("different filename")),
+        "expected a redirect to choose another filename, got {:?}",
+        app.status
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[cfg(test)]
+#[test]
+fn selected_pdf_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("selected_export_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedPdf,
+        Some(input.clone()),
+    ));
+    assert_source_pdf_untouched(&app, &input, &original);
+}
+
+#[cfg(test)]
+#[test]
+fn selected_text_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("selected_text_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
+    // A typed name in the text dialog can keep the source ".pdf" extension, so
+    // the guard has to reject it before anything is written.
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedText,
+        Some(input.clone()),
+    ));
+    assert_source_pdf_untouched(&app, &input, &original);
 }

@@ -1,4 +1,4 @@
-use crate::icons::{self, IconKind, UiIcon};
+use crate::icons::{self, UiIcon};
 use crate::pdf_engine::Bookmark;
 use crate::pdf_preview::{PdfSession, RenderedPage};
 use crate::theme::{self, SP_12, SP_16, SP_24, SP_32, SP_4, SP_8};
@@ -1406,20 +1406,11 @@ impl ViewerState {
         }
     }
 
+    /// Draws the viewer body. The app renders the tool header and file card above it.
     pub fn ui(&mut self, ui: &mut egui::Ui, allow_shortcuts: bool) {
         self.poll(ui.ctx());
         self.handle_shortcuts(ui.ctx(), allow_shortcuts);
         let t = theme::tokens(ui.ctx());
-
-        if !self.fullscreen {
-            ui_kit::tool_header(
-                ui,
-                IconKind::View,
-                "View PDF",
-                "Read the active PDF with continuous scrolling, zoom, rotation, and table of contents.",
-            );
-            ui.add_space(SP_12);
-        }
 
         let viewer_h = ui.available_height().max(240.0);
 
@@ -1471,6 +1462,13 @@ impl ViewerState {
 
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                Vec2::new(main_w, pages_h),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    self.pages_ui(ui, main_w, pages_h);
+                },
+            );
             if self.sidebar_open {
                 ui.allocate_ui_with_layout(
                     Vec2::new(sidebar_w, pages_h),
@@ -1480,13 +1478,6 @@ impl ViewerState {
                     },
                 );
             }
-            ui.allocate_ui_with_layout(
-                Vec2::new(main_w, pages_h),
-                Layout::top_down(Align::LEFT),
-                |ui| {
-                    self.pages_ui(ui, main_w, pages_h);
-                },
-            );
         });
     }
 }

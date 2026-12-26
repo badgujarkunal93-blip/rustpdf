@@ -371,6 +371,16 @@ pub fn install_fonts(ctx: &egui::Context) {
 // =============================================================================
 
 pub fn apply_studio_theme(ctx: &egui::Context, dark: bool) {
+    // egui keeps a separate style per theme and selects one from its theme
+    // preference (default: follow the OS). Pin the preference first, otherwise
+    // the style written below lands in the inactive bucket and is never drawn.
+    let theme = if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    ctx.set_theme(theme);
+
     let t = Tokens::from_dark(dark);
     let mut visuals = if dark {
         Visuals::dark()
@@ -433,7 +443,7 @@ pub fn apply_studio_theme(ctx: &egui::Context, dark: bool) {
     style.spacing.scroll.bar_inner_margin = 3.0;
     style.spacing.scroll.floating = true;
 
-    ctx.set_style(style);
+    ctx.set_style_of(theme, style);
 }
 
 // =============================================================================

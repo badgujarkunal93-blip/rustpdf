@@ -1575,10 +1575,10 @@ fn m4_app_state_seams_navigation_ingest_and_validation() {
     app.ingest_paths(vec![pdf1.clone()]);
     assert!(app.status_error().is_some());
 
-    // Dropping single PDF on Home switches to Organize
+    // Dropping single PDF on Home opens View
     app.navigate_to(Tool::Home);
     app.ingest_paths(vec![pdf1.clone()]);
-    assert_eq!(app.active_tool(), Tool::Organize);
+    assert_eq!(app.active_tool(), Tool::View);
     assert_eq!(app.single_pdf(), Some(&pdf1));
 
     // Attach inspect info via seam and validate all tool guards
@@ -1701,6 +1701,47 @@ fn viewer_follows_active_pdf_and_bookmarks() {
     app.sync_viewer_with_active_pdf();
     assert!(app.viewer_path().is_none());
     assert!(app.viewer_bookmarks().is_empty());
+}
+
+#[test]
+fn apply_studio_theme_survives_the_os_theme_report() {
+    use crate::theme::Tokens;
+
+    // The studio theme is applied in App::new(); egui only hears about the OS
+    // theme on the first frame. Because egui keeps a separate style per theme
+    // and selects one through its theme preference, applying a studio theme has
+    // to pin that preference too. Otherwise the next frame switches to the
+    // bucket that still holds egui's default style and the custom palette is
+    // never drawn.
+    let ctx = egui::Context::default();
+    crate::theme::apply_studio_theme(&ctx, true);
+    report_system_theme(&ctx, egui::Theme::Light);
+    assert_eq!(
+        ctx.theme(),
+        egui::Theme::Dark,
+        "an explicit dark choice must win over a light OS theme"
+    );
+    assert!(ctx.style().visuals.dark_mode);
+    assert_eq!(ctx.style().visuals.panel_fill, Tokens::DARK.bg_app);
+
+    let ctx = egui::Context::default();
+    crate::theme::apply_studio_theme(&ctx, false);
+    report_system_theme(&ctx, egui::Theme::Dark);
+    assert_eq!(
+        ctx.theme(),
+        egui::Theme::Light,
+        "an explicit light choice must win over a dark OS theme"
+    );
+    assert!(!ctx.style().visuals.dark_mode);
+    assert_eq!(ctx.style().visuals.panel_fill, Tokens::LIGHT.bg_app);
+}
+
+fn report_system_theme(ctx: &egui::Context, theme: egui::Theme) {
+    ctx.begin_pass(egui::RawInput {
+        system_theme: Some(theme),
+        ..Default::default()
+    });
+    let _ = ctx.end_pass();
 }
 
 #[test]
@@ -1988,6 +2029,84 @@ pub(crate) fn p2_make_pdf(path: &Path, pages: u32, text: &str) {
 }
 
 #[test]
+fn selected_pages_export_preserves_order_rotation_and_selection() {
+    use crate::pdf_engine::*;
+    let dir = TempDirGuard::new("selected_export");
+    let src = dir.join("sample.pdf");
+    p2_make_pdf(&src, 4, "Selected Export");
+    let transforms = vec![
+        PageTransform {
+            original_page: 3,
+            rotation_delta: 90,
+        },
+        PageTransform {
+            original_page: 1,
+            rotation_delta: 0,
+        },
+    ];
+
+    let pdf_out = dir.join("selected.pdf");
+    let pdf_pages = transform_pages_cancellable(&src, &pdf_out, &transforms, None).unwrap();
+    assert_eq!(pdf_pages, 2);
+    assert_eq!(inspect_pdf(&pdf_out).unwrap().page_count, 2);
+
+    let txt_out = dir.join("selected.txt");
+    let (pages, chars) =
+        pdf_pages_to_text_cancellable(&src, &txt_out, &transforms, None).unwrap();
+    assert_eq!(pages, 2);
+    assert!(chars > 0);
+    let text = std::fs::read_to_string(&txt_out).unwrap();
+    let p3 = text.find("=== Page 3 ===").unwrap();
+    let p1 = text.find("=== Page 1 ===").unwrap();
+    assert!(p3 < p1, "selected order must be kept");
+    assert!(!text.contains("=== Page 2 ==="));
+    assert!(!text.contains("=== Page 4 ==="));
+
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let img_dir = dir.join("selected_imgs");
+        let exported = pdf_pages_to_images_cancellable(
+            &src,
+            &img_dir,
+            &transforms,
+            ImageExportFormat::Png,
+            96,
+            None,
+        )
+        .unwrap();
+        assert_eq!(exported, 2);
+        let rotated = image::open(img_dir.join("sample_page_003.png")).unwrap();
+        let plain = image::open(img_dir.join("sample_page_001.png")).unwrap();
+        assert!(rotated.width() > rotated.height());
+        assert!(plain.height() > plain.width());
+        assert!(!img_dir.join("sample_page_002.png").exists());
+    }
+}
+
+#[test]
+fn pdf_to_text_reports_extraction_failures() {
+    let dir = TempDirGuard::new("text_extract_failure");
+    let src = dir.join("bad_content.pdf");
+    p2_make_pdf(&src, 1, "Base");
+
+    let mut doc = Document::load(&src).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    doc.objects
+        .get_mut(&page_id)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set(b"Parent", Object::Reference(page_id));
+    doc.save(&src).unwrap();
+
+    let out = dir.join("out.txt");
+    let err = pdf_engine::pdf_to_text_cancellable(&src, &out, None)
+        .expect_err("expected text extraction failure to be reported");
+    assert!(err.to_string().contains("page 1"));
+    assert!(!out.exists());
+}
+
+#[test]
 fn phase2_pdf_to_text_and_pdf_to_images() {
     use crate::pdf_engine::*;
     let dir = TempDirGuard::new("p2_convert");
@@ -2179,6 +2298,9 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
     cfg.preview_quality = PreviewQuality::High;
     cfg.enable_local_log = false;
     cfg.first_run_dismissed = true;
+    cfg.expanded_categories = vec!["Convert".into(), "Security".into()];
+    cfg.favorites_expanded = true;
+    cfg.recent_expanded = false;
     cfg.window_width = 1280.0;
     cfg.window_height = 800.0;
     cfg.default_output_dir = Some(PathBuf::from(r"C:\Temp\Out"));
@@ -2192,6 +2314,12 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
     assert_eq!(parsed.preview_quality, PreviewQuality::High);
     assert!(!parsed.enable_local_log);
     assert!(parsed.first_run_dismissed);
+    assert_eq!(
+        parsed.expanded_categories,
+        vec!["Convert".to_string(), "Security".to_string()]
+    );
+    assert!(parsed.favorites_expanded);
+    assert!(!parsed.recent_expanded);
     assert_eq!(parsed.window_width, 1280.0);
     assert_eq!(parsed.window_height, 800.0);
     assert_eq!(

@@ -3937,6 +3937,91 @@ impl ImageExportFormat {
     }
 }
 
+fn rotate_rgba_image(rgba: image::RgbaImage, rotation_delta: i32) -> image::RgbaImage {
+    match ((rotation_delta % 360) + 360) % 360 {
+        90 => image::imageops::rotate90(&rgba),
+        180 => image::imageops::rotate180(&rgba),
+        270 => image::imageops::rotate270(&rgba),
+        _ => rgba,
+    }
+}
+
+fn encode_exported_page(
+    rgba: image::RgbaImage,
+    rotation_delta: i32,
+    format: ImageExportFormat,
+    page_label: usize,
+) -> Result<(Vec<u8>, &'static str)> {
+    let rotated = rotate_rgba_image(rgba, rotation_delta);
+    let mut buf = std::io::Cursor::new(Vec::new());
+    match format {
+        ImageExportFormat::Png => {
+            image::DynamicImage::ImageRgba8(rotated)
+                .write_to(&mut buf, image::ImageFormat::Png)
+                .map_err(|e| anyhow!("Failed to encode page {}: {}", page_label, e))?;
+        }
+        ImageExportFormat::Jpg => {
+            let rgb = image::DynamicImage::ImageRgba8(rotated).to_rgb8();
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 90);
+            enc.encode_image(&rgb)
+                .map_err(|e| anyhow!("Failed to encode page {}: {}", page_label, e))?;
+        }
+    }
+    Ok((buf.into_inner(), format.ext()))
+}
+
+/// Export selected pages in organizer order, applying each page's extra rotation.
+pub fn pdf_pages_to_images_cancellable(
+    input: &Path,
+    output_dir: &Path,
+    transforms: &[PageTransform],
+    format: ImageExportFormat,
+    dpi: u32,
+    cancel: Option<&AtomicBool>,
+) -> Result<usize> {
+    check_cancel(cancel)?;
+    if transforms.is_empty() {
+        bail!("Select at least one page to export.");
+    }
+    let info = inspect_pdf(input)?;
+    if info.is_encrypted {
+        bail!("PDF is password-protected. Unlock it first before exporting images.");
+    }
+    fs::create_dir_all(output_dir)?;
+
+    let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
+    let clamped_dpi = dpi.clamp(72, 300);
+    #[cfg(not(target_os = "linux"))]
+    let target_width_px = ((8.5_f32 * clamped_dpi as f32).round() as u32).clamp(600, 2600);
+
+    let mut exported = 0usize;
+    for t in transforms {
+        check_cancel(cancel)?;
+        if t.original_page == 0 || t.original_page as usize > info.page_count {
+            bail!("Page {} not found", t.original_page);
+        }
+        let page_idx = t.original_page as usize - 1;
+        #[cfg(target_os = "linux")]
+        let result = crate::pdf_preview::render_at_dpi(input, page_idx, clamped_dpi);
+        #[cfg(not(target_os = "linux"))]
+        let result = crate::pdf_preview::render_single_pdf_page(input, page_idx, target_width_px);
+        let rendered =
+            result.map_err(|e| anyhow!("Failed to render page {}: {}", page_idx + 1, e))?;
+        let rgba = image::RgbaImage::from_raw(
+            rendered.width as u32,
+            rendered.height as u32,
+            rendered.rgba,
+        )
+        .ok_or_else(|| anyhow!("Invalid image buffer for page {}", page_idx + 1))?;
+        let (bytes, ext) = encode_exported_page(rgba, t.rotation_delta, format, page_idx + 1)?;
+        let out_stem = format!("{}_page_{:03}", stem, t.original_page);
+        let out_path = unique_file_path(output_dir, &out_stem, ext);
+        write_bytes_atomic(&out_path, &bytes, cancel)?;
+        exported += 1;
+    }
+    Ok(exported)
+}
+
 /// Export every page of a PDF to PNG or JPG images in `output_dir` at the given DPI.
 pub fn pdf_to_images_cancellable(
     input: &Path,
@@ -4005,6 +4090,46 @@ pub fn pdf_to_images_cancellable(
     Ok(exported)
 }
 
+/// Extract text from selected pages in organizer order into a `.txt` file.
+pub fn pdf_pages_to_text_cancellable(
+    input: &Path,
+    output_txt: &Path,
+    transforms: &[PageTransform],
+    cancel: Option<&AtomicBool>,
+) -> Result<(usize, usize)> {
+    check_cancel(cancel)?;
+    if transforms.is_empty() {
+        bail!("Select at least one page to extract text from.");
+    }
+    let doc = load_editable_pdf(input)?;
+    let pages = doc.get_pages();
+    if pages.is_empty() {
+        bail!("PDF has no pages.");
+    }
+
+    let mut out = String::new();
+    let mut total_chars = 0usize;
+    for t in transforms {
+        check_cancel(cancel)?;
+        if t.original_page == 0 || !pages.contains_key(&t.original_page) {
+            bail!("Page {} not found", t.original_page);
+        }
+        let text = doc
+            .extract_text(&[t.original_page])
+            .map_err(|e| anyhow!("Failed to extract text from page {}: {}", t.original_page, e))?;
+        let trimmed = text.trim();
+        out.push_str(&format!("=== Page {} ===\n", t.original_page));
+        if !trimmed.is_empty() {
+            out.push_str(trimmed);
+            total_chars += trimmed.chars().count();
+        }
+        out.push_str("\n\n");
+    }
+
+    write_bytes_atomic(output_txt, out.as_bytes(), cancel)?;
+    Ok((transforms.len(), total_chars))
+}
+
 /// Extract text from every page of a PDF and write atomically to a `.txt` file.
 pub fn pdf_to_text_cancellable(
     input: &Path,
@@ -4023,7 +4148,9 @@ pub fn pdf_to_text_cancellable(
     let mut total_chars = 0usize;
     for page_num in pages.keys() {
         check_cancel(cancel)?;
-        let text = doc.extract_text(&[*page_num]).unwrap_or_default();
+        let text = doc
+            .extract_text(&[*page_num])
+            .map_err(|e| anyhow!("Failed to extract text from page {}: {}", page_num, e))?;
         let trimmed = text.trim();
         out.push_str(&format!("=== Page {} ===\n", page_num));
         if !trimmed.is_empty() {
