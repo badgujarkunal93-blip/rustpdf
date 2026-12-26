@@ -4116,7 +4116,7 @@ pub fn pdf_pages_to_text_cancellable(
         }
         let text = doc
             .extract_text(&[t.original_page])
-            .unwrap_or_default();
+            .map_err(|e| anyhow!("Failed to extract text from page {}: {}", t.original_page, e))?;
         let trimmed = text.trim();
         out.push_str(&format!("=== Page {} ===\n", t.original_page));
         if !trimmed.is_empty() {
@@ -4148,7 +4148,9 @@ pub fn pdf_to_text_cancellable(
     let mut total_chars = 0usize;
     for page_num in pages.keys() {
         check_cancel(cancel)?;
-        let text = doc.extract_text(&[*page_num]).unwrap_or_default();
+        let text = doc
+            .extract_text(&[*page_num])
+            .map_err(|e| anyhow!("Failed to extract text from page {}: {}", page_num, e))?;
         let trimmed = text.trim();
         out.push_str(&format!("=== Page {} ===\n", page_num));
         if !trimmed.is_empty() {

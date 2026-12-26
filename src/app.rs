@@ -2210,76 +2210,32 @@ impl RustPdfApp {
         }
     }
 
-    fn is_text_output_file_target(target: &DialogTarget) -> bool {
-        matches!(
-            target,
-            DialogTarget::SavePdfToText | DialogTarget::SaveSelectedText
-        )
-    }
-
-    fn is_output_file_target(target: &DialogTarget) -> bool {
-        matches!(
-            target,
-            DialogTarget::SaveSplit
-                | DialogTarget::SaveMerge
-                | DialogTarget::SaveCompress
-                | DialogTarget::SaveOrganize(_)
-                | DialogTarget::SaveOriginal(_)
-                | DialogTarget::SaveRotate
-                | DialogTarget::SaveRemove
-                | DialogTarget::SaveExtract
-                | DialogTarget::SaveSort
-                | DialogTarget::SaveImagesToPdf
-                | DialogTarget::SaveWatermark
-                | DialogTarget::SavePageNumbers
-                | DialogTarget::SaveOverlay
-                | DialogTarget::SaveSign
-                | DialogTarget::SaveCrop
-                | DialogTarget::SaveNup
-                | DialogTarget::SavePageSize
-                | DialogTarget::SaveFlatten
-                | DialogTarget::SaveRemoveMeta
-                | DialogTarget::SaveEditMeta
-                | DialogTarget::SaveBookmarks
-                | DialogTarget::SaveProtect
-                | DialogTarget::SaveUnlock
-                | DialogTarget::SaveRepair
-                | DialogTarget::SaveWebOpt
-                | DialogTarget::SavePdfToText
-                | DialogTarget::SaveRedact
-                | DialogTarget::SaveSelectedPdf
-                | DialogTarget::SaveSelectedText
-        )
-    }
-
     fn needs_overwrite_confirmation(&self, res: &DialogResult) -> bool {
         if !self.config.ask_before_overwrite {
             return false;
         }
-        if let DialogResult::File(target, Some(path)) = res {
-            if !Self::is_output_file_target(target) {
-                return false;
-            }
-            let out_path = if Self::is_text_output_file_target(target) {
-                if path.extension().is_none() {
-                    path.with_extension("txt")
-                } else {
-                    path.clone()
-                }
-            } else {
-                Self::ensure_pdf_extension(path.clone())
-            };
-            out_path.exists()
-        } else {
-            false
+        if let DialogResult::File(DialogTarget::SaveOriginal(_), Some(path)) = res {
+            return path.exists();
         }
+        false
     }
 
     fn handle_dialog_result(&mut self, res: DialogResult) {
         if let DialogResult::File(ref target, Some(ref p)) = res {
-            if matches!(target, DialogTarget::SaveOrganize(_))
+            let would_replace_pdf_source = matches!(
+                target,
+                DialogTarget::SaveOrganize(_) | DialogTarget::SaveSelectedPdf
+            );
+            let would_replace_text_source = matches!(target, DialogTarget::SaveSelectedText);
+            if (would_replace_pdf_source
+                || would_replace_text_source)
                 && self.single_pdf.as_ref().is_some_and(|input| {
-                    Self::paths_match(input, &Self::ensure_pdf_extension(p.clone()))
+                    let out_path = if would_replace_pdf_source {
+                        Self::ensure_pdf_extension(p.clone())
+                    } else {
+                        p.clone()
+                    };
+                    Self::paths_match(input, &out_path)
                 })
             {
                 self.status =
@@ -3650,15 +3606,16 @@ impl eframe::App for RustPdfApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep ThemeMode::System synchronized with OS preference
-        if self.config.theme_mode == crate::config::ThemeMode::System {
-            let sys_dark = ctx
-                .system_theme()
-                .map(|t| t == egui::Theme::Dark)
-                .unwrap_or(false);
-            if ctx.style().visuals.dark_mode != sys_dark {
-                theme::apply_studio_theme(ctx, sys_dark);
-            }
+        // egui picks its style from its own theme preference, so keep that
+        // preference (and the studio palette) aligned with the configured mode
+        // every frame. This also follows the OS while ThemeMode::System is set.
+        let sys_dark = ctx
+            .system_theme()
+            .map(|t| t == egui::Theme::Dark)
+            .unwrap_or(false);
+        let want_dark = self.config.theme_mode.resolve_dark(sys_dark);
+        if ctx.style().visuals.dark_mode != want_dark {
+            theme::apply_studio_theme(ctx, want_dark);
         }
         let t = theme::tokens(ctx);
 
@@ -9919,7 +9876,7 @@ fn recent_picker_and_organize_save_paths() {
 
 #[cfg(test)]
 #[test]
-fn existing_output_files_require_confirmation() {
+fn native_save_results_do_not_add_duplicate_confirmation() {
     let dir = crate::tests::TempDirGuard::new("overwrite_guard");
     let pdf_out = dir.join("existing.pdf");
     let txt_out = dir.join("existing.txt");
@@ -9933,22 +9890,116 @@ fn existing_output_files_require_confirmation() {
         DialogTarget::SaveCompress,
         Some(pdf_out.clone()),
     ));
-    assert!(app.pending_overwrite.is_some());
-    assert_eq!(std::fs::read(&pdf_out).unwrap(), b"old pdf");
+    assert!(app.pending_overwrite.is_none());
 
-    app.pending_overwrite = None;
     app.handle_dialog_result(DialogResult::File(
         DialogTarget::SaveSelectedText,
         Some(txt_out.clone()),
     ));
-    assert!(app.pending_overwrite.is_some());
-    assert_eq!(std::fs::read(&txt_out).unwrap(), b"old text");
+    assert!(app.pending_overwrite.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn direct_save_original_still_asks_before_overwrite() {
+    let dir = crate::tests::TempDirGuard::new("save_original_guard");
+    let target = dir.join("original.pdf");
+    std::fs::write(&target, b"keep me").unwrap();
+
+    let mut app = RustPdfApp::default();
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveOriginal(1),
+        Some(target.clone()),
+    ));
+    assert!(
+        app.pending_overwrite.is_some(),
+        "the direct save has no native picker, so the app must confirm"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
 
     app.pending_overwrite = None;
     app.config.ask_before_overwrite = false;
+    let res = DialogResult::File(DialogTarget::SaveOriginal(2), Some(target.clone()));
+    assert!(!app.needs_overwrite_confirmation(&res));
+}
+
+#[cfg(test)]
+#[test]
+fn organize_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("organize_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
     app.handle_dialog_result(DialogResult::File(
-        DialogTarget::SaveCompress,
-        Some(dir.join("disabled.pdf")),
+        DialogTarget::SaveOrganize(7),
+        Some(input.clone()),
     ));
+    assert_source_pdf_untouched(&app, &input, &original);
+}
+
+#[cfg(test)]
+fn organize_app_with_selection(input: &Path) -> RustPdfApp {
+    crate::tests::p2_make_pdf(input, 3, "Selected Source");
+
+    let ctx = egui::Context::default();
+    let mut app = RustPdfApp::default();
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SinglePdf,
+        Some(input.to_path_buf()),
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while app.processing.is_some() || app.pending_inspect.is_some() {
+        assert!(Instant::now() < deadline);
+        app.poll_background(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.navigate_to(Tool::Organize);
+    app.organize_selected.insert(0);
+    app
+}
+
+#[cfg(test)]
+fn assert_source_pdf_untouched(app: &RustPdfApp, input: &Path, original: &[u8]) {
+    assert!(app.processing.is_none());
     assert!(app.pending_overwrite.is_none());
+    assert!(
+        matches!(app.status, StatusMessage::Error(ref msg)
+            if msg.contains("different filename")),
+        "expected a redirect to choose another filename, got {:?}",
+        app.status
+    );
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[cfg(test)]
+#[test]
+fn selected_pdf_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("selected_export_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedPdf,
+        Some(input.clone()),
+    ));
+    assert_source_pdf_untouched(&app, &input, &original);
+}
+
+#[cfg(test)]
+#[test]
+fn selected_text_export_does_not_replace_source_pdf() {
+    let dir = crate::tests::TempDirGuard::new("selected_text_source_guard");
+    let input = dir.join("source.pdf");
+    let mut app = organize_app_with_selection(&input);
+    let original = std::fs::read(&input).unwrap();
+
+    // A typed name in the text dialog can keep the source ".pdf" extension, so
+    // the guard has to reject it before anything is written.
+    app.handle_dialog_result(DialogResult::File(
+        DialogTarget::SaveSelectedText,
+        Some(input.clone()),
+    ));
+    assert_source_pdf_untouched(&app, &input, &original);
 }

@@ -1704,6 +1704,47 @@ fn viewer_follows_active_pdf_and_bookmarks() {
 }
 
 #[test]
+fn apply_studio_theme_survives_the_os_theme_report() {
+    use crate::theme::Tokens;
+
+    // The studio theme is applied in App::new(); egui only hears about the OS
+    // theme on the first frame. Because egui keeps a separate style per theme
+    // and selects one through its theme preference, applying a studio theme has
+    // to pin that preference too. Otherwise the next frame switches to the
+    // bucket that still holds egui's default style and the custom palette is
+    // never drawn.
+    let ctx = egui::Context::default();
+    crate::theme::apply_studio_theme(&ctx, true);
+    report_system_theme(&ctx, egui::Theme::Light);
+    assert_eq!(
+        ctx.theme(),
+        egui::Theme::Dark,
+        "an explicit dark choice must win over a light OS theme"
+    );
+    assert!(ctx.style().visuals.dark_mode);
+    assert_eq!(ctx.style().visuals.panel_fill, Tokens::DARK.bg_app);
+
+    let ctx = egui::Context::default();
+    crate::theme::apply_studio_theme(&ctx, false);
+    report_system_theme(&ctx, egui::Theme::Dark);
+    assert_eq!(
+        ctx.theme(),
+        egui::Theme::Light,
+        "an explicit light choice must win over a dark OS theme"
+    );
+    assert!(!ctx.style().visuals.dark_mode);
+    assert_eq!(ctx.style().visuals.panel_fill, Tokens::LIGHT.bg_app);
+}
+
+fn report_system_theme(ctx: &egui::Context, theme: egui::Theme) {
+    ctx.begin_pass(egui::RawInput {
+        system_theme: Some(theme),
+        ..Default::default()
+    });
+    let _ = ctx.end_pass();
+}
+
+#[test]
 fn m4_r4_theme_icons_and_ui_constraints_preserved() {
     // White Graph-Paper Studio colors (#F7F9FB, #E6ECF2, #FFFFFF)
     assert_eq!(Palette::BG_BASE, Color32::from_rgb(0xF7, 0xF9, 0xFB));
@@ -2040,6 +2081,29 @@ fn selected_pages_export_preserves_order_rotation_and_selection() {
         assert!(plain.height() > plain.width());
         assert!(!img_dir.join("sample_page_002.png").exists());
     }
+}
+
+#[test]
+fn pdf_to_text_reports_extraction_failures() {
+    let dir = TempDirGuard::new("text_extract_failure");
+    let src = dir.join("bad_content.pdf");
+    p2_make_pdf(&src, 1, "Base");
+
+    let mut doc = Document::load(&src).unwrap();
+    let page_id = *doc.get_pages().values().next().unwrap();
+    doc.objects
+        .get_mut(&page_id)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set(b"Parent", Object::Reference(page_id));
+    doc.save(&src).unwrap();
+
+    let out = dir.join("out.txt");
+    let err = pdf_engine::pdf_to_text_cancellable(&src, &out, None)
+        .expect_err("expected text extraction failure to be reported");
+    assert!(err.to_string().contains("page 1"));
+    assert!(!out.exists());
 }
 
 #[test]
