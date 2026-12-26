@@ -1,8 +1,9 @@
 <div align="center">
   <img src="docs/images/rustpdf.png" alt="" width="76">
   <h1>RustPDF</h1>
-  <p><strong>30 offline PDF tools for Windows and Linux.</strong> Built in Rust and released under the MIT license.</p>
+  <p><strong>Offline PDF tools for Android, Windows and Linux.</strong> Built in Rust and released under the MIT license.</p>
   <p>
+    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.4/RustPDF-0.5.4-universal.apk"><img alt="Download for Android" src="https://img.shields.io/badge/Android-v0.5.4-147c70?style=for-the-badge"></a>
     <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Setup-x64.exe"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-5146db?style=for-the-badge"></a>
     <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><img alt="Release notes" src="https://img.shields.io/badge/Release_notes-v0.2.0-147c70?style=for-the-badge"></a>
   </p>
@@ -15,14 +16,15 @@ Open a PDF, drag pages into order, then compress the result for email. RustPDF p
 
 ## Download
 
-| Download (x64) | Choose this for |
+| Download | Choose this for |
 | --- | --- |
+| [**Android v0.5.4 universal APK**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.4/RustPDF-0.5.4-universal.apk) | Android 8.0 or newer. Open the signed APK and confirm installation. [Release notes and checksum](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.5.4) |
 | [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Setup-x64.exe) | Start Menu shortcuts and optional PDF integration |
 | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-windows-x64-portable.zip) | A folder with the app, documentation and licenses |
 | [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-0.2.0-Standalone-x64.exe) | Running the app directly without installing |
 | [Linux archive](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | Ubuntu 24.04 x64. Install `poppler-utils` and `libxkbcommon-x11-0`, extract the archive and run `./rustpdf`. |
 
-The binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
+The desktop binaries are unsigned. Windows may show a publisher warning. [Check SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/latest).
 
 ## Inside RustPDF v0.2.0
 

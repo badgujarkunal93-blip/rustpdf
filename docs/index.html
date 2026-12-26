@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RustPDF — Offline PDF tools for Windows and Linux</title>
-<meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Windows and Linux x64.">
+<title>RustPDF — Offline PDF tools for Android, Windows and Linux</title>
+<meta name="description" content="Organize, merge, compress and convert PDFs locally with 30 free, open-source tools for Android, Windows and Linux.">
 <link rel="icon" href="images/rustpdf.png">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <header><a class="brand" href="./"><img src="images/rustpdf.png" width="34" height="34" alt="">RustPDF</a>
@@ -19,12 +19,13 @@
 </header>
 <main>
 <section class="hero">
-<div class="tag"><b></b> Windows and Linux x64 &nbsp; / &nbsp; Open source</div>
+<div class="tag"><b></b> Android, Windows and Linux &nbsp; / &nbsp; Open source</div>
 <h1>Your PDFs.<br><span>Your computer.</span></h1>
 <p>Reorder pages, merge files and shrink large documents with 30 free tools that run offline.</p>
 <div class="platform-downloads">
 <a class="button" data-kind="installer" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Windows</a>
 <a class="button" data-kind="linux" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest/download/RustPDF-linux-x64.tar.gz"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Linux</a>
+<a class="button android" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.4/RustPDF-0.5.4-universal.apk">Download for Android</a>
 </div>
 <div class="quick-links"><a href="#updates">What’s new in v0.2.0</a> · <a href="#linux-setup">Linux setup</a> · <a data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Windows portable ZIP ↓</a></div>
 </section>
@@ -83,12 +84,14 @@
 <article style="--color:#ae541d;--tint:#fff0de"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7h9m4 0h5M3 17h4m4 0h10M12 4v6M8 14v6"/></svg><h3>Optimize & edit</h3><ul><li>Compress PDF</li><li>Web Optimize PDF</li><li>Crop PDF</li><li>Repair PDF</li><li>Compare PDFs</li><li>Edit Metadata</li><li>Edit Bookmarks</li><li>Change Page Size</li></ul></article>
 <article style="--color:#2867c3;--tint:#e7f0ff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></svg><h3>Security & sign</h3><ul><li>Sign PDF</li><li>Protect PDF</li><li>Unlock PDF</li><li>Redact PDF</li><li>Flatten PDF</li><li>Remove Metadata</li></ul></article>
 </div></section>
-<section id="downloads"><div class="eyebrow">Windows and Linux x64 &nbsp; / &nbsp; <span id="version">Latest release</span></div><h2>Choose your download</h2>
+<section id="downloads"><div class="eyebrow">Desktop &nbsp; / &nbsp; <span id="version">Latest release</span></div><h2>Choose your download</h2>
 <a class="file" data-kind="installer" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Windows installer <small>Latest release ↗</small></a>
 <a class="file" data-kind="portable" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Portable ZIP <small>Latest release ↗</small></a>
 <a class="file" data-kind="standalone" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Standalone EXE <small>Latest release ↗</small></a>
 <a class="file" data-kind="linux" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest/download/RustPDF-linux-x64.tar.gz">Linux x64 (.tar.gz) <small>Latest release ↗</small></a>
-<p>The files are unsigned. Windows may show a publisher warning. <a data-kind="checksums" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Verify checksums ↗</a></p>
+<p>Desktop files are unsigned. Windows may show a publisher warning. <a data-kind="checksums" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Verify checksums ↗</a></p>
+<a class="file" href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.4/RustPDF-0.5.4-universal.apk">Android 8.0+ · Universal APK <small>v0.5.4 · 14.86 MB ↓</small></a>
+<p>Open the signed APK and confirm installation. If prompted, allow your browser to install apps from this source. RustPDF checks for updates daily. You can download, defer until tomorrow or skip a version. <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.5.4">Release notes and SHA-256 ↗</a></p>
 <details id="linux-setup">
 <summary>Install on Ubuntu 24.04 x64</summary>
 <p>Download the Linux archive, then open a terminal in your download folder. These commands install the desktop libraries and Poppler, unpack RustPDF and launch it.</p>
@@ -131,7 +134,7 @@ tar -xzf RustPDF-linux-x64.tar.gz -C RustPDF
 </a>
 <a id="continue" aria-disabled="true">Download available in 10s</a>
 </dialog>
-<script defer src="release.js?v=7"></script>
+<script defer src="release.js?v=8"></script>
 <footer>RustPDF · MIT license <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/latest">Release notes ↗</a><a href="https://github.com/badgujarkunal93-blip/rustpdf/issues">Report an issue ↗</a></footer>
 <script>
 const picker = document.querySelector('.switch');

@@ -153,3 +153,4 @@ dialog .button,#continue{display:flex;justify-content:center;width:100%}
   from { background-position:100% 0 }
   to { background-position:0 0 }
 }
+.platform-downloads .android{grid-column:1/-1;justify-self:center;width:100%;max-width:260px}
