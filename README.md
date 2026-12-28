@@ -148,6 +148,8 @@ The last two commands require cargo-audit. To stress test repeated redaction and
 
 Run `cargo audit --file Cargo.lock` before release. The desktop lockfile uses zbus 5.19.1 with the [upstream header parsing fix](https://github.com/z-galaxy/zbus/pull/2267). Track [RustSec's version correction](https://github.com/RustSec/advisory-db/pull/3841) and keep the audit enabled.
 
+Pushes to `rollout/windows-android-*` check the Windows dependency graph with `cargo deny --locked --target x86_64-pc-windows-msvc --config .github/deny.toml check --warn unmaintained advisories` (cargo-deny 0.22.3). Android always uses its full lockfile. Pull requests, main, manual runs and release tags still require the full desktop lockfile audit.
+
 - `compat/paste` forwards the macro names required by `rav1e` and `metal` to `pastey`. Run `cargo test --locked --test avif` after changing the encoder or removing the adapter.
 - `ttf-parser` is used by `ab_glyph` through `owned_ttf_parser` for text rendering. Track the [Skrifa migration](https://github.com/alexheretic/ab-glyph/pull/122).
 - `zbus_names`, `zvariant` and `zvariant_derive` are part of the zbus 5 stack used for Linux accessibility and desktop portals. Check AccessKit, AT-SPI and portal support together before moving to zbus 6.

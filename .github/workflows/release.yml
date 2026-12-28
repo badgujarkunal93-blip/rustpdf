@@ -14,14 +14,23 @@ permissions:
 jobs:
   dependencies:
     runs-on: ubuntu-24.04
+    env:
+      WINDOWS_ROLLOUT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rollout/windows-android-') && matrix.lockfile == 'Cargo.lock' }}
     strategy:
       fail-fast: false
       matrix:
         lockfile: [Cargo.lock, android/native/Cargo.lock]
     steps:
       - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@cargo-audit
-      - run: cargo audit --file "${{ matrix.lockfile }}"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.WINDOWS_ROLLOUT == 'true' && 'cargo-deny@0.22.3' || 'cargo-audit' }}
+      - name: Audit Windows rollout dependencies including build and test crates
+        if: env.WINDOWS_ROLLOUT == 'true'
+        run: cargo deny --locked --target x86_64-pc-windows-msvc --config .github/deny.toml check --warn unmaintained advisories
+      - name: Audit full lockfile
+        if: env.WINDOWS_ROLLOUT != 'true'
+        run: cargo audit --file "${{ matrix.lockfile }}"
 
   android:
     runs-on: windows-latest
