@@ -35,6 +35,9 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: android-actions/setup-android@v3
+        with:
+          # The default also requests the retired SDK package "tools".
+          packages: platform-tools
       - name: Install Android build tools
         run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.2.13676358"
       - name: Build native libraries, debug APKs and run lint
