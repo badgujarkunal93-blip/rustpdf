@@ -8,24 +8,6 @@ pub const FILL_TINT: Color32 = Color32::from_rgba_premultiplied(30, 36, 46, 14);
 pub const WHITE: Color32 = Color32::from_rgb(255, 255, 255);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NavIcon {
-    Home,
-    Back,
-    Forward,
-    Search,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionIcon {
-    ArrowUp,
-    ArrowDown,
-    RotateLeft,
-    RotateRight,
-    Trash,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Organize,
     Merge,
@@ -138,94 +120,6 @@ fn draw_arc_arrow(
     draw_arrow_head(painter, tip, tip - prev, (r * 0.55).clamp(2.5, 4.5), stroke);
 }
 
-pub fn paint_nav_icon(painter: &egui::Painter, rect: Rect, kind: NavIcon, color: Color32) {
-    let s = Stroke::new(crate::theme::ICON_STROKE, color);
-    let w = rect.width();
-    let h = rect.height();
-    let p = |nx: f32, ny: f32| Pos2::new(rect.left() + nx * w, rect.top() + ny * h);
-
-    match kind {
-        NavIcon::Home => {
-            painter.line_segment([p(0.14, 0.48), p(0.50, 0.16)], s);
-            painter.line_segment([p(0.50, 0.16), p(0.86, 0.48)], s);
-            painter.line_segment([p(0.24, 0.42), p(0.24, 0.84)], s);
-            painter.line_segment([p(0.76, 0.42), p(0.76, 0.84)], s);
-            painter.line_segment([p(0.24, 0.84), p(0.76, 0.84)], s);
-        }
-        NavIcon::Back => {
-            painter.line_segment([p(0.64, 0.22), p(0.32, 0.50)], s);
-            painter.line_segment([p(0.32, 0.50), p(0.64, 0.78)], s);
-        }
-        NavIcon::Forward => {
-            painter.line_segment([p(0.36, 0.22), p(0.68, 0.50)], s);
-            painter.line_segment([p(0.68, 0.50), p(0.36, 0.78)], s);
-        }
-        NavIcon::Search => {
-            painter.circle_stroke(p(0.43, 0.43), w * 0.26, s);
-            painter.line_segment([p(0.62, 0.62), p(0.85, 0.85)], s);
-        }
-    }
-}
-
-pub fn paint_action_icon(painter: &egui::Painter, rect: Rect, kind: ActionIcon, color: Color32) {
-    let s = Stroke::new(crate::theme::ICON_STROKE, color);
-    let w = rect.width();
-    let h = rect.height();
-    let c = rect.center();
-    let p = |nx: f32, ny: f32| Pos2::new(rect.left() + nx * w, rect.top() + ny * h);
-
-    match kind {
-        ActionIcon::ArrowUp => {
-            painter.line_segment([p(0.50, 0.84), p(0.50, 0.20)], s);
-            draw_arrow_head(painter, p(0.50, 0.16), Vec2::new(0.0, -1.0), 4.6, s);
-        }
-        ActionIcon::ArrowDown => {
-            painter.line_segment([p(0.50, 0.16), p(0.50, 0.80)], s);
-            draw_arrow_head(painter, p(0.50, 0.84), Vec2::new(0.0, 1.0), 4.6, s);
-        }
-        ActionIcon::RotateLeft => {
-            let r = w * 0.34;
-            let start = -std::f32::consts::FRAC_PI_2 - 0.8;
-            let end = start + std::f32::consts::TAU * 0.72;
-            let steps = 16;
-            let mut pts = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let a = start + (i as f32 / steps as f32) * (end - start);
-                pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
-            }
-            let tip = pts[0];
-            painter.add(egui::Shape::line(pts, s));
-            let dir = Vec2::new(start.sin(), -start.cos());
-            draw_arrow_head(painter, tip, dir, 4.4, s);
-        }
-        ActionIcon::RotateRight => {
-            let r = w * 0.34;
-            let start = -std::f32::consts::FRAC_PI_2 + 0.8;
-            let end = start - std::f32::consts::TAU * 0.72;
-            let steps = 16;
-            let mut pts = Vec::with_capacity(steps + 1);
-            for i in 0..=steps {
-                let a = start + (i as f32 / steps as f32) * (end - start);
-                pts.push(Pos2::new(c.x + r * a.cos(), c.y + r * a.sin()));
-            }
-            let tip = pts[0];
-            painter.add(egui::Shape::line(pts, s));
-            let dir = Vec2::new(-start.sin(), start.cos());
-            draw_arrow_head(painter, tip, dir, 4.4, s);
-        }
-        ActionIcon::Trash => {
-            painter.line_segment([p(0.16, 0.28), p(0.84, 0.28)], s);
-            painter.line_segment([p(0.36, 0.28), p(0.36, 0.14)], s);
-            painter.line_segment([p(0.36, 0.14), p(0.64, 0.14)], s);
-            painter.line_segment([p(0.64, 0.14), p(0.64, 0.28)], s);
-            let body = Rect::from_min_size(p(0.24, 0.28), Vec2::new(w * 0.52, h * 0.58));
-            painter.rect_stroke(body, 2.0, s, egui::StrokeKind::Middle);
-            painter.line_segment([p(0.41, 0.44), p(0.41, 0.72)], Stroke::new(1.3_f32, color));
-            painter.line_segment([p(0.59, 0.44), p(0.59, 0.72)], Stroke::new(1.3_f32, color));
-        }
-    }
-}
-
 pub fn paint_star(painter: &egui::Painter, rect: Rect, filled: bool, color: Color32) {
     let c = rect.center();
     let r_out = rect.width().min(rect.height()) * 0.46;
@@ -236,16 +130,22 @@ pub fn paint_star(painter: &egui::Painter, rect: Rect, filled: bool, color: Colo
         let r = if i % 2 == 0 { r_out } else { r_in };
         pts.push(Pos2::new(c.x + r * angle.cos(), c.y + r * angle.sin()));
     }
+    // A star is concave. Share the center vertex so the fill has no internal seams.
     if filled {
-        painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-    } else {
-        let mut closed = pts;
-        closed.push(closed[0]);
-        painter.add(egui::Shape::line(
-            closed,
-            Stroke::new(crate::theme::ICON_STROKE, color),
-        ));
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(c, color);
+        for point in &pts {
+            mesh.colored_vertex(*point, color);
+        }
+        for i in 0..10 {
+            mesh.add_triangle(0, i + 1, (i + 1) % 10 + 1);
+        }
+        painter.add(mesh);
     }
+    painter.add(egui::Shape::closed_line(
+        pts,
+        Stroke::new(crate::theme::ICON_STROKE, color),
+    ));
 }
 
 /// Paint any tool icon in a single consistent color with uniform 1.5px stroke.
@@ -509,10 +409,11 @@ pub fn paint_icon_mono(painter: &egui::Painter, rect: Rect, kind: IconKind, colo
     }
 }
 
-/// Consistent 1.5px stroke utility icons for chrome, toolbars, modals, and status states.
+/// Utility icons use the same bundled Lucide font as the tool library.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiIcon {
+    Tools,
     Home,
     Back,
     Forward,
@@ -554,248 +455,84 @@ pub enum UiIcon {
     Monitor,
     Sliders,
     Lock,
+    SelectAll,
+    Deselect,
+    Contents,
+    Fullscreen,
+    ExitFullscreen,
+    Image,
+    Save,
+    SaveCopy,
+    FitPage,
+    FitWidth,
+    FileUp,
+    AddFile,
 }
 
 #[allow(dead_code)]
 pub fn paint_ui_icon(painter: &egui::Painter, rect: Rect, kind: UiIcon, color: Color32) {
-    let s = Stroke::new(crate::theme::ICON_STROKE, color);
-    let w = rect.width();
-    let h = rect.height();
-    let c = rect.center();
-    let p = |nx: f32, ny: f32| Pos2::new(rect.left() + nx * w, rect.top() + ny * h);
-
-    match kind {
-        UiIcon::Home => paint_nav_icon(painter, rect, NavIcon::Home, color),
-        UiIcon::Back => paint_nav_icon(painter, rect, NavIcon::Back, color),
-        UiIcon::Forward => paint_nav_icon(painter, rect, NavIcon::Forward, color),
-        UiIcon::Search => paint_nav_icon(painter, rect, NavIcon::Search, color),
-        UiIcon::Settings => {
-            let rad = w.min(h) * 0.24;
-            painter.circle_stroke(c, rad, s);
-            for i in 0..8 {
-                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
-                let p0 = Pos2::new(c.x + (rad + 1.0) * a.cos(), c.y + (rad + 1.0) * a.sin());
-                let p1 = Pos2::new(c.x + (rad + 3.0) * a.cos(), c.y + (rad + 3.0) * a.sin());
-                painter.line_segment([p0, p1], s);
-            }
-        }
-        UiIcon::Help => {
-            painter.circle_stroke(c, w.min(h) * 0.40, s);
-            painter.text(
-                c + Vec2::new(0.0, 0.5),
-                egui::Align2::CENTER_CENTER,
-                "?",
-                egui::FontId::new(w.min(h) * 0.62, egui::FontFamily::Proportional),
-                color,
-            );
-        }
-        UiIcon::Folder => {
-            let pts = vec![
-                p(0.12, 0.26),
-                p(0.40, 0.26),
-                p(0.48, 0.36),
-                p(0.88, 0.36),
-                p(0.88, 0.80),
-                p(0.12, 0.80),
-                p(0.12, 0.26),
-            ];
-            painter.add(egui::Shape::line(pts, s));
-        }
-        UiIcon::Clock => {
-            painter.circle_stroke(c, w.min(h) * 0.38, s);
-            painter.line_segment([c, p(0.50, 0.28)], s);
-            painter.line_segment([c, p(0.68, 0.56)], s);
-        }
-        UiIcon::Star => paint_star(painter, rect, false, color),
-        UiIcon::Layers => {
-            let top = vec![
-                p(0.50, 0.14),
-                p(0.86, 0.32),
-                p(0.50, 0.50),
-                p(0.14, 0.32),
-                p(0.50, 0.14),
-            ];
-            painter.add(egui::Shape::line(top, s));
-            let mid = vec![p(0.14, 0.50), p(0.50, 0.68), p(0.86, 0.50)];
-            painter.add(egui::Shape::line(mid, s));
-            let bot = vec![p(0.14, 0.68), p(0.50, 0.86), p(0.86, 0.68)];
-            painter.add(egui::Shape::line(bot, s));
-        }
-        UiIcon::Shield => {
-            let pts = vec![
-                p(0.50, 0.12),
-                p(0.84, 0.26),
-                p(0.80, 0.60),
-                p(0.50, 0.88),
-                p(0.20, 0.60),
-                p(0.16, 0.26),
-                p(0.50, 0.12),
-            ];
-            painter.add(egui::Shape::line(pts, s));
-            painter.line_segment([p(0.36, 0.50), p(0.46, 0.60)], s);
-            painter.line_segment([p(0.46, 0.60), p(0.66, 0.40)], s);
-        }
-        UiIcon::Check => {
-            painter.line_segment([p(0.18, 0.52), p(0.40, 0.74)], s);
-            painter.line_segment([p(0.40, 0.74), p(0.82, 0.28)], s);
-        }
-        UiIcon::AlertTriangle => {
-            let pts = vec![p(0.50, 0.16), p(0.88, 0.82), p(0.12, 0.82), p(0.50, 0.16)];
-            painter.add(egui::Shape::line(pts, s));
-            painter.line_segment([p(0.50, 0.40), p(0.50, 0.60)], s);
-            painter.circle_filled(p(0.50, 0.72), 1.2, color);
-        }
-        UiIcon::Info => {
-            painter.circle_stroke(c, w.min(h) * 0.40, s);
-            painter.circle_filled(p(0.50, 0.34), 1.2, color);
-            painter.line_segment([p(0.50, 0.48), p(0.50, 0.70)], s);
-        }
-        UiIcon::X => {
-            painter.line_segment([p(0.24, 0.24), p(0.76, 0.76)], s);
-            painter.line_segment([p(0.76, 0.24), p(0.24, 0.76)], s);
-        }
-        UiIcon::Plus => {
-            painter.line_segment([p(0.50, 0.20), p(0.50, 0.80)], s);
-            painter.line_segment([p(0.20, 0.50), p(0.80, 0.50)], s);
-        }
-        UiIcon::Play => {
-            let pts = vec![p(0.28, 0.18), p(0.80, 0.50), p(0.28, 0.82), p(0.28, 0.18)];
-            painter.add(egui::Shape::line(pts, s));
-        }
-        UiIcon::Stop => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(0.24, 0.24), p(0.76, 0.76)),
-                1.5,
-                s,
-                egui::StrokeKind::Middle,
-            );
-        }
-        UiIcon::Eye => {
-            let top = vec![p(0.10, 0.50), p(0.32, 0.28), p(0.68, 0.28), p(0.90, 0.50)];
-            let bot = vec![p(0.10, 0.50), p(0.32, 0.72), p(0.68, 0.72), p(0.90, 0.50)];
-            painter.add(egui::Shape::line(top, s));
-            painter.add(egui::Shape::line(bot, s));
-            painter.circle_stroke(c, w.min(h) * 0.13, s);
-        }
-        UiIcon::EyeOff => {
-            let top = vec![p(0.10, 0.50), p(0.32, 0.28), p(0.68, 0.28), p(0.90, 0.50)];
-            let bot = vec![p(0.10, 0.50), p(0.32, 0.72), p(0.68, 0.72), p(0.90, 0.50)];
-            painter.add(egui::Shape::line(top, s));
-            painter.add(egui::Shape::line(bot, s));
-            painter.line_segment([p(0.20, 0.80), p(0.80, 0.20)], s);
-        }
-        UiIcon::ChevronRight => {
-            painter.line_segment([p(0.38, 0.22), p(0.66, 0.50)], s);
-            painter.line_segment([p(0.66, 0.50), p(0.38, 0.78)], s);
-        }
-        UiIcon::ChevronDown => {
-            painter.line_segment([p(0.22, 0.38), p(0.50, 0.66)], s);
-            painter.line_segment([p(0.50, 0.66), p(0.78, 0.38)], s);
-        }
-        UiIcon::Undo => {
-            draw_arc_arrow(painter, p(0.52, 0.56), w * 0.28, 0.4, -3.5, s);
-        }
-        UiIcon::Redo => {
-            draw_arc_arrow(painter, p(0.48, 0.56), w * 0.28, 2.74, 3.5, s);
-        }
-        UiIcon::File => {
-            draw_doc(
-                painter,
-                Rect::from_min_size(p(0.18, 0.12), Vec2::new(w * 0.64, h * 0.76)),
-                Color32::TRANSPARENT,
-                s,
-            );
-        }
-        UiIcon::Upload => {
-            painter.line_segment([p(0.50, 0.68), p(0.50, 0.20)], s);
-            draw_arrow_head(painter, p(0.50, 0.18), Vec2::new(0.0, -1.0), w * 0.20, s);
-            painter.line_segment([p(0.20, 0.78), p(0.80, 0.78)], s);
-        }
-        UiIcon::Trash => paint_action_icon(painter, rect, ActionIcon::Trash, color),
-        UiIcon::RotateLeft => paint_action_icon(painter, rect, ActionIcon::RotateLeft, color),
-        UiIcon::RotateRight => paint_action_icon(painter, rect, ActionIcon::RotateRight, color),
-        UiIcon::ArrowUp => paint_action_icon(painter, rect, ActionIcon::ArrowUp, color),
-        UiIcon::ArrowDown => paint_action_icon(painter, rect, ActionIcon::ArrowDown, color),
-        UiIcon::ZoomIn => {
-            painter.circle_stroke(p(0.44, 0.44), w * 0.26, s);
-            painter.line_segment([p(0.62, 0.62), p(0.84, 0.84)], s);
-            painter.line_segment([p(0.44, 0.32), p(0.44, 0.56)], s);
-            painter.line_segment([p(0.32, 0.44), p(0.56, 0.44)], s);
-        }
-        UiIcon::ZoomOut => {
-            painter.circle_stroke(p(0.44, 0.44), w * 0.26, s);
-            painter.line_segment([p(0.62, 0.62), p(0.84, 0.84)], s);
-            painter.line_segment([p(0.32, 0.44), p(0.56, 0.44)], s);
-        }
-        UiIcon::ExternalLink => {
-            painter.line_segment([p(0.54, 0.18), p(0.82, 0.18)], s);
-            painter.line_segment([p(0.82, 0.18), p(0.82, 0.46)], s);
-            painter.line_segment([p(0.44, 0.56), p(0.82, 0.18)], s);
-            let pts = vec![
-                p(0.44, 0.24),
-                p(0.18, 0.24),
-                p(0.18, 0.82),
-                p(0.76, 0.82),
-                p(0.76, 0.56),
-            ];
-            painter.add(egui::Shape::line(pts, s));
-        }
-        UiIcon::Copy => {
-            painter.rect_stroke(
-                Rect::from_min_size(p(0.34, 0.34), Vec2::new(w * 0.48, h * 0.48)),
-                1.5,
-                s,
-                egui::StrokeKind::Middle,
-            );
-            let back = vec![
-                p(0.28, 0.66),
-                p(0.18, 0.66),
-                p(0.18, 0.18),
-                p(0.66, 0.18),
-                p(0.66, 0.28),
-            ];
-            painter.add(egui::Shape::line(back, s));
-        }
-        UiIcon::Sun => {
-            painter.circle_stroke(c, w.min(h) * 0.20, s);
-            for i in 0..8 {
-                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x + w * 0.30 * a.cos(), c.y + h * 0.30 * a.sin()),
-                        Pos2::new(c.x + w * 0.42 * a.cos(), c.y + h * 0.42 * a.sin()),
-                    ],
-                    s,
-                );
-            }
-        }
-        UiIcon::Moon => {
-            draw_arc_arrow(painter, c, w * 0.30, 0.8, 4.4, s);
-        }
-        UiIcon::Monitor => {
-            painter.rect_stroke(
-                Rect::from_min_size(p(0.12, 0.18), Vec2::new(w * 0.76, h * 0.50)),
-                1.5,
-                s,
-                egui::StrokeKind::Middle,
-            );
-            painter.line_segment([p(0.34, 0.82), p(0.66, 0.82)], s);
-            painter.line_segment([p(0.50, 0.68), p(0.50, 0.82)], s);
-        }
-        UiIcon::Sliders => {
-            for (y, x) in [(0.26, 0.36), (0.50, 0.66), (0.74, 0.44)] {
-                painter.line_segment([p(0.14, y), p(0.86, y)], s);
-                painter.circle_filled(p(x, y), 2.5, color);
-            }
-        }
-        UiIcon::Lock => {
-            let body = Rect::from_min_size(p(0.22, 0.46), Vec2::new(w * 0.56, h * 0.38));
-            painter.rect_stroke(body, 2.0, s, egui::StrokeKind::Middle);
-            painter.line_segment([p(0.34, 0.46), p(0.34, 0.28)], s);
-            painter.line_segment([p(0.34, 0.28), p(0.66, 0.28)], s);
-            painter.line_segment([p(0.66, 0.28), p(0.66, 0.46)], s);
-        }
-    }
+    let glyph = match kind {
+        UiIcon::Tools => '\u{e104}',          // layout-grid
+        UiIcon::Home => '\u{e0f8}',           // house
+        UiIcon::Back => '\u{e072}',           // chevron-left
+        UiIcon::Forward => '\u{e073}',        // chevron-right
+        UiIcon::Search => '\u{e154}',         // search
+        UiIcon::Settings => '\u{e244}',       // settings-2
+        UiIcon::Help => '\u{e082}',           // circle-help
+        UiIcon::Folder => '\u{e246}',         // folder-open
+        UiIcon::Clock => '\u{e1f4}',          // history
+        UiIcon::Star => '\u{e179}',           // star
+        UiIcon::Layers => '\u{e52e}',         // layers-2
+        UiIcon::Shield => '\u{e1fe}',         // shield-check
+        UiIcon::Check => '\u{e070}',          // check
+        UiIcon::AlertTriangle => '\u{e192}',  // triangle-alert
+        UiIcon::Info => '\u{e0fe}',           // info
+        UiIcon::X => '\u{e1b1}',              // x
+        UiIcon::Plus => '\u{e140}',           // plus
+        UiIcon::Play => '\u{e13f}',           // play
+        UiIcon::Stop => '\u{e16a}',           // square
+        UiIcon::Eye => '\u{e0be}',            // eye
+        UiIcon::EyeOff => '\u{e0bf}',         // eye-off
+        UiIcon::ChevronRight => '\u{e073}',   // chevron-right
+        UiIcon::ChevronDown => '\u{e071}',    // chevron-down
+        UiIcon::Undo => '\u{e2a0}',           // undo-2
+        UiIcon::Redo => '\u{e29f}',           // redo-2
+        UiIcon::File => '\u{e0d0}',           // file-text
+        UiIcon::Upload => '\u{e19d}',         // upload
+        UiIcon::Trash => '\u{e18d}',          // trash-2
+        UiIcon::RotateLeft => '\u{e14b}',     // rotate-ccw
+        UiIcon::RotateRight => '\u{e14c}',    // rotate-cw
+        UiIcon::ArrowUp => '\u{e04e}',        // arrow-up
+        UiIcon::ArrowDown => '\u{e046}',      // arrow-down
+        UiIcon::ZoomIn => '\u{e1b5}',         // zoom-in
+        UiIcon::ZoomOut => '\u{e1b6}',        // zoom-out
+        UiIcon::ExternalLink => '\u{e0bd}',   // external-link
+        UiIcon::Copy => '\u{e0a2}',           // copy
+        UiIcon::Sun => '\u{e17b}',            // sun
+        UiIcon::Moon => '\u{e121}',           // moon
+        UiIcon::Monitor => '\u{e120}',        // monitor
+        UiIcon::Sliders => '\u{e299}',        // sliders-horizontal
+        UiIcon::Lock => '\u{e535}',           // lock-keyhole
+        UiIcon::SelectAll => '\u{e55d}',      // square-check
+        UiIcon::Deselect => '\u{e174}',       // square-minus
+        UiIcon::Contents => '\u{e12d}',       // panel-left
+        UiIcon::Fullscreen => '\u{e219}',     // expand
+        UiIcon::ExitFullscreen => '\u{e21f}', // shrink
+        UiIcon::Image => '\u{e0f9}',          // image
+        UiIcon::Save => '\u{e150}',           // save
+        UiIcon::SaveCopy => '\u{e401}',       // copy-plus
+        UiIcon::FitPage => '\u{e256}',        // scan
+        UiIcon::FitWidth => '\u{e1c5}',       // move-horizontal
+        UiIcon::FileUp => '\u{e32a}',         // file-up
+        UiIcon::AddFile => '\u{e0ce}',        // file-plus-2
+    };
+    paint_glyph(
+        painter,
+        rect.center(),
+        glyph,
+        rect.width().min(rect.height()),
+        color,
+    );
 }
 
 /// Paint the exact dual-tone (Dark Slate `#1E242E` + Rust Terracotta `#C25E31`)
@@ -1170,55 +907,6 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, _fallback
     }
 }
 
-/// Larger line icons for the home shortcuts.
-pub fn paint_shortcut(p: &egui::Painter, c: Pos2, icon: IconKind, ink: Color32) {
-    let s = Stroke::new(1.7_f32, ink);
-    let pt = |x, y| c + Vec2::new(x, y);
-    let outline = |x, y, w, h| {
-        p.rect_stroke(
-            Rect::from_min_size(pt(x, y), Vec2::new(w, h)),
-            2,
-            s,
-            egui::StrokeKind::Middle,
-        );
-    };
-    match icon {
-        IconKind::Organize => {
-            for x in [-8.0, 2.0] {
-                for y in [-8.0, 2.0] {
-                    outline(x, y, 6.0, 6.0);
-                }
-            }
-        }
-        IconKind::Merge => {
-            p.line(
-                vec![pt(-8.0, 8.0), pt(-8.0, 5.0), pt(0.0, -2.0), pt(0.0, -9.0)],
-                s,
-            );
-            p.line(vec![pt(8.0, 8.0), pt(8.0, 5.0), pt(0.0, -2.0)], s);
-            p.line(vec![pt(-4.0, -5.0), pt(0.0, -9.0), pt(4.0, -5.0)], s);
-        }
-        IconKind::Compress => {
-            for i in [-1.0, 1.0] {
-                p.line_segment([pt(i * 9.0, i * 9.0), pt(i * 2.0, i * 2.0)], s);
-                p.line(
-                    vec![
-                        pt(i * 2.0, i * 8.0),
-                        pt(i * 2.0, i * 2.0),
-                        pt(i * 8.0, i * 2.0),
-                    ],
-                    s,
-                );
-            }
-        }
-        _ => {
-            outline(-9.0, -8.0, 18.0, 16.0);
-            p.circle_filled(pt(-4.0, -3.0), 1.7, ink);
-            p.line(vec![pt(-7.0, 7.0), pt(3.0, -2.0), pt(9.0, 4.0)], s);
-        }
-    }
-}
-
 /// Glyphs from the bundled subset of lucide-static 0.468.0.
 #[derive(Clone, Copy)]
 pub enum LibraryIcon {
@@ -1245,7 +933,7 @@ pub fn paint_library(
         LibraryIcon::Tool(IconKind::Organize) => '\u{e104}', // layout-grid
         LibraryIcon::Tool(IconKind::Merge) => '\u{e443}',    // merge
         LibraryIcon::Tool(IconKind::Split) => '\u{e444}',    // split
-        LibraryIcon::Tool(IconKind::Compress) => '\u{e11e}', // minimize-2
+        LibraryIcon::Tool(IconKind::Compress) => '\u{e21f}', // shrink
         LibraryIcon::Tool(IconKind::Protect) => '\u{e535}',  // lock-keyhole
         LibraryIcon::Tool(IconKind::Unlock) => '\u{e536}',   // lock-keyhole-open
         LibraryIcon::Tool(IconKind::Rotate) => '\u{e14c}',   // rotate-cw
@@ -1259,18 +947,18 @@ pub fn paint_library(
         LibraryIcon::Tool(IconKind::Overlay) => '\u{e52e}',  // layers-2
         LibraryIcon::Tool(IconKind::Sign) => '\u{e5f6}',     // signature
         LibraryIcon::Tool(IconKind::Crop) => '\u{e0af}',     // crop
-        LibraryIcon::Tool(IconKind::PagesPerSheet) => '\u{e12f}', // panels-top-left
+        LibraryIcon::Tool(IconKind::PagesPerSheet) => '\u{e1c0}', // layout-dashboard
         LibraryIcon::Tool(IconKind::PageSize) => '\u{e2eb}', // scaling
         LibraryIcon::Tool(IconKind::Flatten) => '\u{e52d}',  // layers
         LibraryIcon::Tool(IconKind::RemoveMeta) => '\u{e0d2}', // file-x-2
-        LibraryIcon::Tool(IconKind::EditMeta) => '\u{e322}', // file-pen-line
+        LibraryIcon::Tool(IconKind::EditMeta) => '\u{e5a4}', // file-sliders
         LibraryIcon::Tool(IconKind::Bookmarks) => '\u{e064}', // bookmark
-        LibraryIcon::Tool(IconKind::Repair) => '\u{e1b0}',   // wrench
-        LibraryIcon::Tool(IconKind::Compare) => '\u{e09c}',  // columns-2
+        LibraryIcon::Tool(IconKind::Repair) => '\u{e318}',   // file-cog
+        LibraryIcon::Tool(IconKind::Compare) => '\u{e319}',  // file-diff
         LibraryIcon::Tool(IconKind::WebOptimize) => '\u{e0eb}', // globe
-        LibraryIcon::Tool(IconKind::PdfToImages) => '\u{e0f9}', // image
-        LibraryIcon::Tool(IconKind::PdfToText) => '\u{e0d0}', // file-text
-        LibraryIcon::Tool(IconKind::View) => '\u{e063}',     // book-open
+        LibraryIcon::Tool(IconKind::PdfToImages) => '\u{e31c}', // file-image
+        LibraryIcon::Tool(IconKind::PdfToText) => '\u{e53c}', // scan-text
+        LibraryIcon::Tool(IconKind::View) => '\u{e54e}',     // book-open-text
         LibraryIcon::Tool(IconKind::Redact) => '\u{e28e}',   // eraser
         LibraryIcon::Tool(IconKind::Upload) => '\u{e19d}',   // upload
         LibraryIcon::Tool(IconKind::RustPdfLogo) => '\u{e0c4}', // file
@@ -1284,12 +972,30 @@ pub fn paint_library(
         LibraryIcon::Batch => '\u{e52d}',                    // layers
         LibraryIcon::Settings => '\u{e244}',                 // settings-2
     };
+    paint_glyph(p, center, glyph, size, color);
+}
+
+fn paint_glyph(p: &egui::Painter, center: Pos2, glyph: char, size: f32, color: Color32) {
     let font = egui::FontId::new(size, egui::FontFamily::Name("lucide".into()));
     p.text(
         center,
         egui::Align2::CENTER_CENTER,
         glyph.to_string(),
         font,
+        color,
+    );
+}
+
+pub fn paint_page_action(painter: &egui::Painter, center: Pos2, icon: UiIcon, color: Color32) {
+    let icon = match icon {
+        UiIcon::Check => UiIcon::SelectAll,
+        UiIcon::X => UiIcon::Deselect,
+        other => other,
+    };
+    paint_ui_icon(
+        painter,
+        Rect::from_center_size(center, Vec2::splat(20.0)),
+        icon,
         color,
     );
 }

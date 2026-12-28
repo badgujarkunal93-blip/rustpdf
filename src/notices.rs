@@ -113,7 +113,7 @@ impl Notices {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn poll(&mut self, ctx: &egui::Context) {
         if self.enabled && !self.started && !cfg!(test) {
             self.started = true;
             let cache = app_data_dir().join(UPDATE_CACHE);
@@ -151,44 +151,17 @@ impl Notices {
                 _ => {}
             }
         }
+    }
+
+    pub fn dashboard_notice(&mut self, ui: &mut egui::Ui) {
         if !self.star && self.update.is_none() {
             return;
         }
-        egui::Window::new("RustPDF notices")
-            .title_bar(false)
-            .resizable(false)
-            .anchor(egui::Align2::RIGHT_BOTTOM, [-16., -16.])
-            .auto_sized()
-            .show(ctx, |ui| {
+        crate::ui_kit::card(ui, 10, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
                 if self.star {
-                    ui.horizontal(|ui| {
-                        let time = ui.input(|i| i.time) as f32;
-                        let pulse = if time < 2.0 {
-                            ui.ctx().request_repaint();
-                            (time * std::f32::consts::TAU).sin().abs()
-                        } else {
-                            0.
-                        };
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(29., 29.), egui::Sense::hover());
-                        ui.painter().text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "★",
-                            egui::FontId::proportional(20. + 6. * pulse),
-                            egui::Color32::from_rgb(238, 163, 25),
-                        );
-                        ui.strong("Enjoying RustPDF?");
-                        ui.hyperlink_to("Star us on GitHub", REPO);
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("I already gave a star").clicked() {
-                            self.dismiss_star(true);
-                        }
-                        if ui.button("Remind me later").clicked() {
-                            self.dismiss_star(false);
-                        }
-                    });
+                    self.star_banner(ui);
                 } else if let Some(v) = self.update.clone() {
                     ui.strong(format!("RustPDF {v} is available"));
                     ui.horizontal(|ui| {
@@ -211,7 +184,95 @@ impl Notices {
                     ui.label("Could not save preference.");
                 }
             });
+        });
+        ui.add_space(crate::theme::SP_16);
     }
+    fn star_banner(&mut self, ui: &mut egui::Ui) {
+        use crate::{
+            icons::{self, UiIcon},
+            theme, ui_kit,
+        };
+        use egui::{Align, Align2, Color32, Layout, Sense, Stroke, Vec2};
+
+        let t = theme::tokens(ui.ctx());
+        let gold = if t.dark {
+            Color32::from_rgb(255, 195, 76)
+        } else {
+            Color32::from_rgb(205, 125, 7)
+        };
+        let wide = ui.available_width() >= 730.0;
+        let (mark, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(mark, 11, ui_kit::lerp_color(t.surface, gold, 0.13));
+        icons::paint_star(p, mark.shrink(7.5), true, gold);
+        for (offset, radius) in [(Vec2::new(10.0, -10.0), 2.5), (Vec2::new(-10.0, 8.0), 1.6)] {
+            let pos = mark.center() + offset;
+            for axis in [Vec2::X, Vec2::Y] {
+                p.line_segment(
+                    [pos - axis * radius, pos + axis * radius],
+                    Stroke::new(1.2_f32, gold),
+                );
+            }
+        }
+        let (copy, _) = ui.allocate_exact_size(Vec2::new(249.0, 36.0), Sense::hover());
+        let p = ui.painter();
+        let line = |dy| copy.left_center() + Vec2::new(2.0, dy);
+        p.text(
+            line(-9.0),
+            Align2::LEFT_CENTER,
+            "Enjoying RustPDF?",
+            theme::font_card_title(),
+            t.text_primary,
+        );
+        p.text(
+            line(10.0),
+            Align2::LEFT_CENTER,
+            "A star helps others discover RustPDF.",
+            theme::font_caption(),
+            t.text_secondary,
+        );
+        let actions = |ui: &mut egui::Ui| {
+            if ui_kit::primary_button_with_icon(
+                ui,
+                Some(UiIcon::ExternalLink),
+                "Star on GitHub",
+                true,
+                false,
+            )
+            .on_hover_text(REPO)
+            .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(REPO));
+            }
+            if ui_kit::ghost_button_with_icon(
+                ui,
+                Some(UiIcon::Check),
+                "Already starred",
+                false,
+                true,
+            )
+            .clicked()
+            {
+                self.dismiss_star(true);
+            }
+            if ui_kit::ghost_button_with_icon(
+                ui,
+                Some(UiIcon::Clock),
+                "Remind me later",
+                false,
+                true,
+            )
+            .clicked()
+            {
+                self.dismiss_star(false);
+            }
+        };
+        if !wide {
+            ui.end_row();
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), actions);
+    }
+
     fn dismiss_star(&mut self, permanent: bool) {
         self.star = permanent && !save("star-dismissed", "");
         self.error = self.star;

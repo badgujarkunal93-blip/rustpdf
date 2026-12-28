@@ -37,7 +37,8 @@ impl RustPdfApp {
                     if let Some(ref img) = this.wm_image {
                         let name = img.file_name().and_then(|s| s.to_str()).unwrap_or("image");
                         ui.label(theme::type_caption(format!("Image: {}", name), t));
-                        ui.add(
+                        ui_kit::slider(
+                            ui,
                             egui::Slider::new(&mut this.wm_image_scale, 0.08..=0.8)
                                 .text("Image scale"),
                         );
@@ -79,11 +80,18 @@ impl RustPdfApp {
                         this.wm_position = pos_vals[pos_idx];
                     }
                     ui.add_space(SP_8);
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.wm_font_size, 14.0..=96.0).text("Font size"),
                     );
-                    ui.add(egui::Slider::new(&mut this.wm_angle, 0.0..=90.0).text("Angle (deg)"));
-                    ui.add(egui::Slider::new(&mut this.wm_opacity, 0.05..=1.0).text("Opacity"));
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.wm_angle, 0.0..=90.0).text("Angle (deg)"),
+                    );
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.wm_opacity, 0.05..=1.0).text("Opacity"),
+                    );
                     ui.add_space(SP_4);
                     ui_kit::text_input(
                         ui,
@@ -167,8 +175,14 @@ impl RustPdfApp {
                         ui.add(egui::DragValue::new(&mut this.pn_start).range(1..=9999));
                     });
                     ui.add_space(SP_4);
-                    ui.add(egui::Slider::new(&mut this.pn_font_size, 7.0..=32.0).text("Font size"));
-                    ui.add(egui::Slider::new(&mut this.pn_margin, 8.0..=96.0).text("Margin (pt)"));
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.pn_font_size, 7.0..=32.0).text("Font size"),
+                    );
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.pn_margin, 8.0..=96.0).text("Margin (pt)"),
+                    );
                     ui.add_space(SP_8);
                     ui_kit::text_input(
                         ui,
@@ -307,14 +321,20 @@ impl RustPdfApp {
                         .map(|i| i.page_count.max(1) as u32)
                         .unwrap_or(1);
                     this.sig_page = this.sig_page.clamp(1, max_sig_page);
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.sig_page, 1..=max_sig_page).text("Target Page"),
                     );
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.sig_x_pct, 0.0..=1.0).text("Horizontal Pos"),
                     );
-                    ui.add(egui::Slider::new(&mut this.sig_y_pct, 0.0..=1.0).text("Vertical Pos"));
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.sig_y_pct, 0.0..=1.0).text("Vertical Pos"),
+                    );
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.sig_width_pt, 40.0..=320.0).text("Width (pt)"),
                     );
                     ui.add_space(SP_16);

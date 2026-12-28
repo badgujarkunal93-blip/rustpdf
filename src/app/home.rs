@@ -40,30 +40,70 @@ impl RustPdfApp {
             ui.add_space(SP_4);
 
             for meta in items {
-                let is_fav = self.favorites.contains(&meta.tool);
-                let (row_clicked, star_clicked) = ui_kit::tool_row(
-                    ui,
-                    ("home_fav", meta.title),
-                    inner_w,
-                    ui_kit::ToolRow {
-                        icon: meta.icon,
-                        title: meta.title,
-                        description: meta.desc,
-                        is_fav,
-                        color,
-                    },
-                );
-                if star_clicked {
-                    if is_fav {
-                        self.favorites.remove(&meta.tool);
-                    } else {
-                        self.favorites.insert(meta.tool);
+                self.library_entry(ui, meta, inner_w, color, false);
+            }
+        });
+    }
+
+    fn library_entry(
+        &mut self,
+        ui: &mut egui::Ui,
+        meta: &ToolCardMeta,
+        width: f32,
+        color: egui::Color32,
+        tile: bool,
+    ) {
+        let is_fav = self.favorites.contains(&meta.tool);
+        let (row_clicked, star_clicked) = ui_kit::tool_entry(
+            ui,
+            ("home_fav", meta.title),
+            width,
+            tile,
+            ui_kit::ToolRow {
+                icon: meta.icon,
+                title: meta.title,
+                description: meta.desc,
+                is_fav,
+                color,
+            },
+        );
+        if star_clicked {
+            if is_fav {
+                self.favorites.remove(&meta.tool);
+            } else {
+                self.favorites.insert(meta.tool);
+            }
+            self.sync_config_collections();
+            self.save_settings();
+        } else if row_clicked {
+            self.navigate_to(meta.tool);
+        }
+    }
+
+    fn category_grid(
+        &mut self,
+        ui: &mut egui::Ui,
+        cat: Category,
+        items: &[&ToolCardMeta],
+        width: f32,
+    ) {
+        let (_, color) = cat.style(theme::tokens(ui.ctx()).dark);
+        let limit = if matches!(items.len(), 7 | 8) { 4 } else { 3 };
+        let cols = (((width + SP_16) / (264.0 + SP_16)) as usize).clamp(1, limit);
+        let rows = items.len().div_ceil(cols);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(SP_16);
+            let mut remaining = items;
+            for left in (1..=rows).rev() {
+                let count = remaining.len().div_ceil(left);
+                let (row, rest) = remaining.split_at(count);
+                remaining = rest;
+                let w = (width + SP_16) / count as f32 - SP_16;
+                ui.horizontal_top(|ui| {
+                    for meta in row {
+                        self.library_entry(ui, meta, w, color, true);
                     }
-                    self.sync_config_collections();
-                    self.save_settings();
-                } else if row_clicked {
-                    self.navigate_to(meta.tool);
-                }
+                });
             }
         });
     }
@@ -106,13 +146,8 @@ impl RustPdfApp {
                 ui.set_width((avail_w - SP_24 - 2.0).max(200.0));
                 ui.horizontal(|ui| {
                     let (ir, _) =
-                        ui.allocate_exact_size(Vec2::splat(theme::ICON_CAT), Sense::hover());
-                    ui.painter().rect_filled(
-                        ir,
-                        CornerRadius::same(theme::RADIUS_CONTROL),
-                        t.accent_soft,
-                    );
-                    icons::paint_ui_icon(ui.painter(), ir.shrink(1.0), UiIcon::File, t.accent);
+                        ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                    ui_kit::pdf_badge(ui.painter(), ir.center());
                     ui.add_space(SP_4);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -123,15 +158,43 @@ impl RustPdfApp {
                         ));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui_kit::primary_button_with_icon(
-                            ui,
-                            Some(UiIcon::Eye),
-                            "Preview",
-                            true,
-                            false,
-                        )
-                        .on_hover_text("Open the active PDF in View PDF")
-                        .clicked()
+                        let (rect, preview) =
+                            ui.allocate_exact_size(Vec2::new(112.0, 36.0), Sense::click());
+                        preview.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Preview")
+                        });
+                        let active = preview.hovered() || preview.has_focus();
+                        let fill = if active { t.accent } else { t.accent_soft };
+                        let ink = if active { t.accent_fg } else { t.accent };
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, theme::RADIUS_CONTROL, fill);
+                        if preview.has_focus() {
+                            painter.rect_stroke(
+                                rect,
+                                theme::RADIUS_CONTROL,
+                                t.focus_ring(),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let label = painter.layout_no_wrap(
+                            "Preview".into(),
+                            egui::FontId::proportional(14.0),
+                            ink,
+                        );
+                        let start = rect.center().x - (label.size().x + 26.0) * 0.5;
+                        icons::paint_library(
+                            painter,
+                            Pos2::new(start + 9.0, rect.center().y),
+                            LibraryIcon::Tool(IconKind::View),
+                            18.0,
+                            ink,
+                        );
+                        let pos = Pos2::new(start + 26.0, rect.center().y - label.size().y * 0.5);
+                        painter.galley(pos, label, ink);
+                        if preview
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Open the active PDF in View PDF")
+                            .clicked()
                         {
                             self.navigate_to(Tool::View);
                         }
@@ -217,16 +280,16 @@ impl RustPdfApp {
                             Some(m) => {
                                 let pages = m
                                     .page_count
-                                    .map(|n| format!("{} pp · ", n))
+                                    .map(|n| format!("{} · ", ui_kit::page_count_label(n)))
                                     .unwrap_or_default();
                                 (
                                     format!("{}{}", pages, pdf_engine::format_bytes(m.size_bytes)),
-                                    Some(("Local", ToastKind::Success)),
+                                    None,
                                 )
                             }
                             None => ("Checking…".to_string(), Some(("Checking", ToastKind::Info))),
                         };
-                        let out = ui_kit::file_row(
+                        let out = ui_kit::recent_file_row(
                             ui,
                             i,
                             recents.len(),
@@ -266,6 +329,11 @@ impl RustPdfApp {
                 });
                 ui.add_space(SP_24);
             }
+        }
+
+        #[cfg(windows)]
+        if dashboard {
+            self.notices.dashboard_notice(ui);
         }
 
         // 4. All Tools Section (4-col wide, 2-col medium, 1-col narrow — zero right-edge clip!)
@@ -358,7 +426,11 @@ impl RustPdfApp {
                     continue;
                 }
                 any_rendered = true;
-                self.paint_category_panel(ui, cat, &items, avail_w);
+                if matches!(home_filter, HomeFilter::Category(_)) {
+                    self.category_grid(ui, cat, &items, avail_w);
+                } else {
+                    self.paint_category_panel(ui, cat, &items, avail_w);
+                }
                 ui.add_space(col_gap);
             }
             if !any_rendered {

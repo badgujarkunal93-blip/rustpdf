@@ -3,9 +3,9 @@ use super::*;
 impl RustPdfApp {
     pub(super) fn ui_settings(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
-        ui_kit::tool_header(
+        ui_kit::section_header(
             ui,
-            IconKind::RustPdfLogo,
+            LibraryIcon::Settings,
             "Settings",
             "Preferences stored locally on your device — 100% offline.",
         );

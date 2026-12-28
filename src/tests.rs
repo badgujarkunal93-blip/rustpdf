@@ -2784,3 +2784,98 @@ fn accessibility_keyboard_skips_disabled_and_activates_toggle() {
     assert!(frame(Some(egui::Key::Tab)).0);
     assert_eq!(frame(Some(egui::Key::Space)), (true, true, true));
 }
+
+#[test]
+fn merge_arrow_clicks_do_not_start_drag() {
+    use crate::ui_kit::{merge_file_row, FileRow};
+    use egui::{Event, PointerButton, Pos2, Rect, Vec2};
+    for width in [420.0, 880.0] {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut range = String::from("1-2");
+        let mut frame = |events| {
+            let mut result = None;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 480.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (row, drag) = merge_file_row(
+                        ui,
+                        1,
+                        3,
+                        FileRow {
+                            name: "report.pdf",
+                            full_path: "report.pdf",
+                            meta: "2 pages",
+                            badge: None,
+                            reorderable: true,
+                        },
+                        &mut range,
+                    );
+                    assert!(!drag.drag_started());
+                    result = Some(row);
+                });
+            });
+            result.unwrap()
+        };
+        let rect = frame(vec![]).rect;
+        for (offset, up) in [(94.0, true), (60.0, false)] {
+            let pos = Pos2::new(rect.right() - offset, rect.top() + 32.0);
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![Event::PointerMoved(pos), button(true)]);
+            let row = frame(vec![button(false)]);
+            assert_eq!((row.move_up, row.move_down, row.remove), (up, !up, false));
+        }
+        assert_eq!(range, "1-2");
+    }
+}
+
+#[test]
+fn single_line_values_and_hints_are_vertically_centered() {
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    for dark in [false, true] {
+        crate::theme::apply_studio_theme(&ctx, dark);
+        for value in ["", "1-3, 5"] {
+            let mut field = egui::Rect::NOTHING;
+            let mut input = value.to_string();
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    field = crate::ui_kit::text_input(
+                        ui,
+                        "Pages",
+                        &mut input,
+                        "e.g. 2, 4-6",
+                        None,
+                        Some("Check the range"),
+                    )
+                    .rect;
+                });
+            });
+            let expected = if value.is_empty() {
+                "e.g. 2, 4-6"
+            } else {
+                value
+            };
+            let center = output
+                .shapes
+                .iter()
+                .find_map(|item| match &item.shape {
+                    egui::Shape::Text(text) if text.galley.text() == expected => {
+                        Some(text.pos.y + text.galley.size().y * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("text field rendered");
+            assert!((field.center().y - center).abs() <= 1.0);
+        }
+    }
+}

@@ -216,7 +216,8 @@ impl RustPdfApp {
                                             ui.horizontal(|ui| {
                                                 ui_kit::badge_pill(ui, &format!("p.{}", p), t.accent, t.accent_soft, t.accent_border);
                                                 ui.add_space(SP_4);
-                                                ui.label(theme::type_body_strong(title, t));
+                                                let label = ui_kit::ellipsize_px(ui, title, &theme::font_body(), (ui.available_width() - 48.0).max(1.0));
+                                                ui.label(theme::type_body_strong(label, t)).on_hover_text(title);
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     if Self::action_icon_button(ui, UiIcon::Trash, true, true, "Remove bookmark") {
                                                         rem = Some(i);

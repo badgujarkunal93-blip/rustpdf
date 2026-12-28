@@ -241,12 +241,22 @@ impl RustPdfApp {
             |this, ui, w| this.single_pdf_panel(ui, w),
             |this, ui, w| {
                 Self::framed_panel(ui, w, |ui| {
-                    ui.add(egui::Slider::new(&mut this.crop_top, 0.0..=200.0).text("Top (pt)"));
-                    ui.add(egui::Slider::new(&mut this.crop_right, 0.0..=200.0).text("Right (pt)"));
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.crop_top, 0.0..=200.0).text("Top (pt)"),
+                    );
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.crop_right, 0.0..=200.0).text("Right (pt)"),
+                    );
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.crop_bottom, 0.0..=200.0).text("Bottom (pt)"),
                     );
-                    ui.add(egui::Slider::new(&mut this.crop_left, 0.0..=200.0).text("Left (pt)"));
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.crop_left, 0.0..=200.0).text("Left (pt)"),
+                    );
                     ui.add_space(SP_16);
                     if ui_kit::primary_button(ui, "Crop & Save", this.single_pdf.is_some(), true)
                         .clicked()

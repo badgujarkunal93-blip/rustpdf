@@ -1850,25 +1850,58 @@ impl RustPdfApp {
         let avail_w = ui.available_width();
         if avail_w >= 740.0 {
             let gap = SP_16;
-            let right_w = ((avail_w - gap) * 0.43).clamp(370.0, 460.0);
+            let right_w = ((avail_w - gap) * 0.36).clamp(344.0, 400.0);
             let left_w = avail_w - right_w - gap;
+            let height = ui.available_height();
+            // Short option panels have room for the file controls. Give the
+            // preview that extra height while keeping long forms unobstructed.
+            let file_in_rail = self.single_pdf.is_some() && matches!(self.active_tool,
+                Tool::ExtractImages | Tool::PdfToText | Tool::PdfToImages |
+                Tool::Flatten | Tool::RemoveMetadata | Tool::Repair | Tool::WebOptimize |
+                Tool::ExtractPages | Tool::RemovePages | Tool::Unlock | Tool::PageSize |
+                Tool::PagesPerSheet | Tool::SortPages | Tool::Compare | Tool::Overlay |
+                Tool::Crop | Tool::Sign
+            );
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(left_w);
-                    left_fn(self, ui, left_w);
+                    ui.set_max_height(height);
+                    if file_in_rail {
+                        self.render_live_preview_card(ui, left_w);
+                    } else {
+                        left_fn(self, ui, left_w);
+                    }
                 });
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.x = SP_8;
                     ui.set_width(right_w);
-                    right_fn(self, ui, right_w);
-                    ui.add_space(12.0);
-                    self.ui_status_banner(ui, right_w);
+                    // Long forms scroll independently of the live page preview.
+                    egui::ScrollArea::vertical()
+                        .id_salt(("tool_options", self.active_tool))
+                        .max_height(height.max(260.0))
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            let w = right_w - SP_8;
+                            ui.set_width(w);
+                            if file_in_rail {
+                                self.single_pdf_header(ui);
+                                ui.add_space(SP_8);
+                            }
+                            right_fn(self, ui, w);
+                            if !matches!(self.status, StatusMessage::Idle) {
+                                ui.add_space(SP_12);
+                                self.ui_status_banner(ui, w);
+                            }
+                        });
                 });
             });
         } else {
-            left_fn(self, ui, avail_w);
+            ui.scope(|ui| {
+                ui.set_max_height(ui.available_height().min(380.0));
+                left_fn(self, ui, avail_w);
+            });
             ui.add_space(SP_12);
             right_fn(self, ui, avail_w);
             ui.add_space(12.0);
@@ -1961,8 +1994,7 @@ impl RustPdfApp {
         ui_kit::drop_zone(ui, width, height, title, subtitle)
     }
 
-    fn single_pdf_panel(&mut self, ui: &mut egui::Ui, width: f32) {
-        let box_h = ui.available_height().clamp(260.0, 380.0);
+    fn single_pdf_header(&mut self, ui: &mut egui::Ui) {
         if let Some(p) = self.single_pdf.clone() {
             let fname = p
                 .file_name()
@@ -1992,6 +2024,15 @@ impl RustPdfApp {
                 self.pick_single_pdf_async();
             } else if clear {
                 self.clear_single_pdf();
+            }
+        }
+    }
+
+    fn single_pdf_panel(&mut self, ui: &mut egui::Ui, width: f32) {
+        let box_h = ui.available_height().max(260.0);
+        if self.single_pdf.is_some() {
+            self.single_pdf_header(ui);
+            if self.single_pdf.is_none() {
                 return;
             }
             ui.add_space(SP_12);
@@ -2139,10 +2180,10 @@ impl RustPdfApp {
         let mut tools = false;
         let mut open = false;
         self.viewer.ui(ui, allow_shortcuts, |ui| {
-            tools = ui_kit::ghost_button(ui, "Tools", false, true)
+            tools = ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Tools), "Tools", false, true)
                 .on_hover_text("Back to all PDF tools")
                 .clicked();
-            open = ui_kit::ghost_button(ui, "Open", false, true)
+            open = ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Folder), "Open", false, true)
                 .on_hover_text("Open another PDF (Ctrl+O)")
                 .clicked();
             ui.separator();
@@ -2210,43 +2251,45 @@ fn tool_layouts_fit_workspace() {
                     app.batch_files = app.merge_files.clone();
                     app.img2pdf_files = vec![path.with_extension("png")];
                 }
-                theme::apply_studio_theme(&ctx, loaded);
-                let size = Vec2::new(width, height);
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                    ..Default::default()
-                };
-                let output = ctx.run(input, |ctx| {
-                    egui::CentralPanel::default()
-                        .frame(Frame::NONE)
-                        .show(ctx, |ui| {
-                            app.tool_content(ui);
-                            if ui.min_rect().width() > width + 1.0 {
-                                failures.push(format!(
-                                    "{tool:?} loaded={loaded}: {} > {width}",
-                                    ui.min_rect().width()
-                                ));
-                            }
-                        });
-                });
-                let mut labels = Vec::new();
-                for shape in output.shapes {
-                    if let egui::Shape::Text(text) = shape.shape {
-                        for row in &text.galley.rows {
-                            let rect = row
-                                .rect()
-                                .translate(text.pos.to_vec2())
-                                .intersect(shape.clip_rect);
-                            if rect.width() < 4.0 || rect.height() < 5.0 {
-                                continue;
-                            }
-                            let label = text.galley.text().to_owned();
-                            for (bounds, other) in &labels {
-                                if rect.shrink(1.5).intersects(*bounds) {
-                                    failures.push(format!("{tool:?} {width} loaded={loaded}: {label} overlaps {other}"));
+                for dark in [false, true] {
+                    theme::apply_studio_theme(&ctx, dark);
+                    let size = Vec2::new(width, height);
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let output = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(Frame::NONE)
+                            .show(ctx, |ui| {
+                                app.tool_content(ui);
+                                if ui.min_rect().width() > width + 1.0 {
+                                    failures.push(format!(
+                                        "{tool:?} dark={dark} loaded={loaded}: {} > {width}",
+                                        ui.min_rect().width()
+                                    ));
                                 }
+                            });
+                    });
+                    let mut labels = Vec::new();
+                    for shape in output.shapes {
+                        if let egui::Shape::Text(text) = shape.shape {
+                            for row in &text.galley.rows {
+                                let rect = row
+                                    .rect()
+                                    .translate(text.pos.to_vec2())
+                                    .intersect(shape.clip_rect);
+                                if rect.width() < 4.0 || rect.height() < 5.0 {
+                                    continue;
+                                }
+                                let label = text.galley.text().to_owned();
+                                for (bounds, other) in &labels {
+                                    if rect.shrink(1.5).intersects(*bounds) {
+                                        failures.push(format!("{tool:?} {width} dark={dark} loaded={loaded}: {label} overlaps {other}"));
+                                    }
+                                }
+                                labels.push((rect, label));
                             }
-                            labels.push((rect, label));
                         }
                     }
                 }

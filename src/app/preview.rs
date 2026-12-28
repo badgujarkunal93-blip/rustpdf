@@ -243,8 +243,8 @@ impl RustPdfApp {
 
             let base_w = (width - SP_32 - SP_24).clamp(180.0, 620.0);
             let max_w = (base_w * self.preview_zoom).clamp(160.0, 960.0);
-            let max_h = (460.0 * self.preview_zoom).clamp(240.0, 920.0);
-            let scroll_h = (ui.available_height() - SP_24).clamp(240.0, 760.0);
+            let scroll_h = ui.available_height().max(240.0);
+            let max_h = ((scroll_h - theme::CONTROL_H - SP_32) * self.preview_zoom).max(160.0);
             let avail_page_sizes = self
                 .single_info
                 .as_ref()
@@ -285,8 +285,8 @@ impl RustPdfApp {
                     ..Default::default()
                 })
                 .max_height(scroll_h)
-                .min_scrolled_height(280.0)
-                .auto_shrink([true, true])
+                .min_scrolled_height(240.0)
+                .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     for (display_idx, (orig_page_1based, rotation_deg, badge, dimmed)) in

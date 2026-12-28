@@ -64,11 +64,13 @@ impl RustPdfApp {
                     });
                     if this.compress_use_custom {
                         ui.add_space(SP_4);
-                        ui.add(
+                        ui_kit::slider(
+                            ui,
                             egui::Slider::new(&mut this.compress_quality, 20..=95)
                                 .text("JPEG quality"),
                         );
-                        ui.add(
+                        ui_kit::slider(
+                            ui,
                             egui::Slider::new(&mut this.compress_max_dim, 600..=2400)
                                 .text("Max image px"),
                         );
@@ -87,11 +89,13 @@ impl RustPdfApp {
                         });
                     });
                     if this.compress_target_kb_enabled {
-                        ui.add(
-                            egui::DragValue::new(&mut this.compress_target_kb)
-                                .range(50..=50_000)
-                                .suffix(" KB"),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut this.compress_target_kb)
+                                    .range(50..=50_000)
+                                    .suffix(" KB"),
+                            );
+                        });
                     }
                     if let Some(ref path) = this.single_pdf {
                         let orig = this

@@ -7,7 +7,7 @@ impl eframe::App for RustPdfApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(windows)]
-        self.notices.show(ctx);
+        self.notices.poll(ctx);
         // Keep ThemeMode::System synchronized with OS preference
         if self.config.theme_mode == crate::config::ThemeMode::System {
             let sys_dark = ctx
@@ -16,6 +16,43 @@ impl eframe::App for RustPdfApp {
                 .unwrap_or(false);
             if ctx.style().visuals.dark_mode != sys_dark {
                 theme::apply_studio_theme(ctx, sys_dark);
+            }
+        }
+        let splash_id = egui::Id::new("theme_splash");
+        let mut splash = ctx.data(|d| d.get_temp::<ThemeSplash>(splash_id));
+        if let Some(wave) = &mut splash {
+            if wave.previous.is_none() {
+                // Wait for the old app frame before changing any theme colors.
+                let frame = ctx.input(|input| {
+                    input.events.iter().find_map(|event| match event {
+                        egui::Event::Screenshot {
+                            user_data, image, ..
+                        } if user_data.data.as_ref()?.downcast_ref::<Instant>()
+                            == Some(&wave.start) =>
+                        {
+                            Some(image.clone())
+                        }
+                        _ => None,
+                    })
+                });
+                if frame.is_some() || wave.start.elapsed().as_secs_f32() > 0.75 {
+                    wave.previous = frame.map(|image| {
+                        ctx.load_texture("previous theme", image, egui::TextureOptions::LINEAR)
+                    });
+                    wave.start = Instant::now();
+                    self.config.theme_mode = if wave.dark {
+                        crate::config::ThemeMode::Dark
+                    } else {
+                        crate::config::ThemeMode::Light
+                    };
+                    theme::apply_studio_theme(ctx, wave.dark);
+                    self.save_settings();
+                    ctx.data_mut(|d| d.insert_temp(splash_id, wave.clone()));
+                    if wave.previous.is_none() {
+                        ctx.data_mut(|d| d.remove::<ThemeSplash>(splash_id));
+                    }
+                }
+                ctx.request_repaint();
             }
         }
         let t = theme::tokens(ctx);
@@ -159,13 +196,13 @@ impl eframe::App for RustPdfApp {
                     ui.painter().rect_filled(
                         brand_rect,
                         CornerRadius::same(theme::RADIUS_CONTROL),
-                        t.accent,
+                        theme::Tokens::LIGHT.accent,
                     );
                     icons::paint_icon_mono(
                         ui.painter(),
                         brand_rect.shrink(8.0),
                         IconKind::RustPdfLogo,
-                        t.accent_fg,
+                        theme::Tokens::LIGHT.accent_fg,
                     );
                     if brand_resp
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -175,14 +212,19 @@ impl eframe::App for RustPdfApp {
                         self.home_filter = HomeFilter::All;
                         self.navigate_to(Tool::Home);
                     }
-                    ui.add_space(SP_8);
-                    let (wordmark, _) = ui.allocate_exact_size(Vec2::new(150.0, 40.0), Sense::hover());
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 9.0), egui::Align2::LEFT_CENTER, "RustPDF", theme::font_section_lg(), t.text_primary);
-                    ui.painter().text(wordmark.left_top() + Vec2::new(0.0, 29.0), egui::Align2::LEFT_CENTER, "Offline PDF Studio", theme::font_caption(), t.text_secondary);
+                    let (wordmark, _) = ui.allocate_exact_size(Vec2::new(158.0, brand_size.y), Sense::hover());
+                    let painter = ui.painter();
+                    let name = painter.layout_no_wrap("RustPDF".into(), theme::font_section_lg(), t.text_primary);
+                    let subtitle = painter.layout_no_wrap("Offline PDF Studio".into(), theme::font_caption(), t.text_secondary);
+                    let top = brand_rect.center().y - (name.size().y + subtitle.size().y) * 0.5;
+                    let origin = Pos2::new(wordmark.left(), top);
+                    let second = origin + Vec2::new(0.0, name.size().y);
+                    painter.galley(origin, name, t.text_primary);
+                    painter.galley(second, subtitle, t.text_secondary);
 
                     // Centered search / command field
                     let avail = ui.available_width();
-                    let right_cluster_w = 152.0;
+                    let right_cluster_w = 164.0;
                     let compact_topbar = ctx.screen_rect().width() < 1120.0;
                     let brand_block_w = if compact_topbar { 172.0 } else { 220.0 };
                     let pill_w = if compact_topbar {
@@ -211,7 +253,7 @@ impl eframe::App for RustPdfApp {
                                     UiIcon::Search,
                                     t.text_muted,
                                 );
-                                let te = egui::TextEdit::singleline(&mut self.search_query)
+                                let te = ui_kit::single_line(&mut self.search_query)
                                     .id(egui::Id::new("home_search_input"))
                                     .frame(false)
                                     .text_color(t.text_primary)
@@ -241,45 +283,36 @@ impl eframe::App for RustPdfApp {
                             });
                         });
 
-                    // Right cluster: vertically aligned Local dot + Settings (32px) + Help (32px)
+                    // Keep both controls aligned and give each a distinct keyboard focus target.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = SP_4;
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.show_shortcuts,
-                            true,
-                            false,
-                            "Keyboard shortcuts (?)",
-                            |painter, r, col| icons::paint_ui_icon(painter, r, UiIcon::Help, col),
-                        )
-                        .clicked()
-                        {
+                        ui.spacing_mut().item_spacing.x = SP_8;
+                        let header_button = |ui: &mut egui::Ui, icon, label: &str, active| {
+                            ui_kit::icon_button(ui, 34.0, active, true, false, label, |p, r, col| {
+                                let tile = Rect::from_center_size(r.center(), Vec2::splat(34.0));
+                                p.rect_stroke(tile, 10, if active { Stroke::new(1.0_f32, t.accent_border) } else { t.hairline() }, StrokeKind::Inside);
+                                icons::paint_ui_icon(p, r.expand(1.0), icon, col);
+                            })
+                        };
+                        if header_button(ui, UiIcon::Help, "Keyboard shortcuts (?)", self.show_shortcuts).clicked() {
                             self.show_shortcuts = !self.show_shortcuts;
                         }
-                        if ui_kit::icon_button(
-                            ui,
-                            theme::ICON_BTN_SIZE,
-                            self.active_tool == Tool::Settings,
-                            true,
+                        let toggle = header_button(ui,
+                            if t.dark { UiIcon::Sun } else { UiIcon::Moon },
+                            if t.dark { "Switch to light mode" } else { "Switch to dark mode" },
                             false,
-                            "Settings",
-                            |painter, r, col| {
-                                icons::paint_ui_icon(painter, r, UiIcon::Settings, col)
-                            },
-                        )
-                        .clicked()
-                        {
-                            self.navigate_to(Tool::Settings);
+                        );
+                        if toggle.clicked() && splash.is_none() {
+                            let start = Instant::now();
+                            ctx.data_mut(|d| d.insert_temp(splash_id, ThemeSplash {
+                                start, origin: toggle.rect.center(), dark: !t.dark, previous: None,
+                            }));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(start)));
+                            ctx.request_repaint();
                         }
-                        ui.add_space(SP_8);
-                        ui.horizontal(|ui| {
-                            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(dr.center(), 3.5, t.success);
-                            ui.label(theme::type_caption("Local", t)).on_hover_text(
-                                "All processing happens locally on your device. Zero data is uploaded.",
-                            );
-                        });
+                        let (local, response) = ui.allocate_exact_size(Vec2::new(68.0, 32.0), Sense::hover());
+                        icons::paint_ui_icon(ui.painter(), Rect::from_center_size(local.left_center() + Vec2::new(11.0, 0.0), Vec2::splat(17.0)), UiIcon::Shield, t.success);
+                        ui.painter().text(local.left_center() + Vec2::new(24.0, 0.0), egui::Align2::LEFT_CENTER, "Local", theme::font_body(), t.text_secondary);
+                        response.on_hover_text("All processing happens locally on your device. Zero data is uploaded.");
                     });
                 });
             });
@@ -319,7 +352,7 @@ impl eframe::App for RustPdfApp {
                         let selected = ui_kit::lerp_color(
                             t.bg_sidebar,
                             color,
-                            if t.dark { 0.19 } else { 0.10 },
+                            if t.dark { 0.14 } else { 0.10 },
                         );
                         if active || resp.hovered() {
                             p.rect_filled(r, 10, if active { selected } else { t.surface_subtle });
@@ -332,7 +365,7 @@ impl eframe::App for RustPdfApp {
                         } else {
                             r.left_center() + Vec2::new(21.0, 0.0)
                         };
-                        if tint.is_some() && !active && !compact_sidebar {
+                        if !t.dark && tint.is_some() && !active && !compact_sidebar {
                             p.rect_filled(
                                 Rect::from_center_size(center, Vec2::splat(29.0)),
                                 8,
@@ -363,11 +396,13 @@ impl eframe::App for RustPdfApp {
                                     r.right_center() - Vec2::new(18.0, 0.0),
                                     Vec2::new(23.0, 19.0),
                                 );
-                                p.rect_filled(
-                                    badge,
-                                    7,
-                                    if active { t.surface } else { t.surface_subtle },
-                                );
+                                if !t.dark {
+                                    p.rect_filled(
+                                        badge,
+                                        7,
+                                        if active { t.surface } else { t.surface_subtle },
+                                    );
+                                }
                                 p.text(
                                     badge.center(),
                                     egui::Align2::CENTER_CENTER,
@@ -842,5 +877,71 @@ impl eframe::App for RustPdfApp {
                 t.text_secondary,
             );
         }
+
+        if let Some(ThemeSplash {
+            start,
+            origin,
+            previous: Some(texture),
+            ..
+        }) = splash
+        {
+            let progress = start.elapsed().as_secs_f32() / 1.55;
+            let screen = ctx.screen_rect();
+            if progress >= 1.0
+                || (texture.size_vec2() - screen.size() * ctx.pixels_per_point())
+                    .abs()
+                    .max_elem()
+                    > 2.0
+            {
+                ctx.data_mut(|d| d.remove::<ThemeSplash>(splash_id));
+            } else {
+                ctx.debug_painter()
+                    .add(splash_mask(screen, origin, progress, texture.id()));
+                ctx.request_repaint();
+            }
+        }
     }
+}
+
+#[derive(Clone)]
+struct ThemeSplash {
+    start: Instant,
+    origin: Pos2,
+    dark: bool,
+    previous: Option<egui::TextureHandle>,
+}
+
+// Only the portion outside the expanding paint edge retains the old frame.
+// UVs are fixed in window coordinates so the content never stretches.
+fn splash_mask(screen: Rect, origin: Pos2, progress: f32, texture: egui::TextureId) -> egui::Mesh {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let farthest = (screen.size() * 0.5 + (origin - screen.center()).abs()).length();
+    let travel = progress * (0.6 + 0.4 * progress * (3.0 - 2.0 * progress));
+    let radius = farthest * travel;
+    const STEPS: u32 = 384;
+    for i in 0..STEPS {
+        let angle = std::f32::consts::TAU * i as f32 / STEPS as f32;
+        let direction = Vec2::angled(angle);
+        let lobe = 0.07 * (9.0 * angle).sin()
+            + 0.045 * (17.0 * angle).cos()
+            + 0.025 * (31.0 * angle).sin();
+        let edge = radius * (1.0 + lobe * (1.0 - progress * progress));
+        let softness = 1.0 + 6.0 * (std::f32::consts::PI * progress).sin();
+        for (distance, color) in [
+            (edge, Color32::TRANSPARENT),
+            (edge + softness, Color32::WHITE),
+            (farthest * 1.2, Color32::WHITE),
+        ] {
+            let pos = origin + direction * distance;
+            let uv = ((pos - screen.min) / screen.size()).to_pos2();
+            mesh.vertices.push(egui::epaint::Vertex { pos, uv, color });
+        }
+        let a = 3 * i;
+        let b = 3 * ((i + 1) % STEPS);
+        for j in 0..2 {
+            mesh.add_triangle(a + j, b + j, a + j + 1);
+            mesh.add_triangle(a + j + 1, b + j, b + j + 1);
+        }
+    }
+    mesh
 }

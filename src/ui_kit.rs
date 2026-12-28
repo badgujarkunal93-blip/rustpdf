@@ -417,12 +417,12 @@ pub fn icon_button(
         Color32::TRANSPARENT
     };
     let fg = if !enabled {
-        t.text_muted
+        t.text_muted.linear_multiply(0.55)
     } else if danger && resp.hovered() {
         t.error
     } else if active {
         t.accent
-    } else if resp.hovered() {
+    } else if resp.hovered() || resp.has_focus() {
         t.text_primary
     } else {
         t.text_secondary
@@ -437,7 +437,7 @@ pub fn icon_button(
             StrokeKind::Middle,
         );
     }
-    let icon_size = ICON_SM.min((size - 8.0).max(12.0));
+    let icon_size = 18.0_f32.min((size - 8.0).max(12.0));
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
     paint(painter, icon_rect, fg);
     let resp = if !tooltip.is_empty() {
@@ -672,6 +672,29 @@ pub fn segmented(
 // 4. TextInput & PasswordInput
 // =============================================================================
 
+/// Scope rail colors to sliders so text selection and button fills are unaffected.
+pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
+    let t = theme::tokens(ui.ctx());
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 24.0;
+        ui.spacing_mut().button_padding.y = 3.0;
+        ui.spacing_mut().slider_rail_height = 5.0;
+        ui.spacing_mut().slider_width = (ui.available_width() - 174.0).clamp(96.0, 190.0);
+        let v = ui.visuals_mut();
+        v.slider_trailing_fill = true;
+        v.selection.bg_fill = t.accent;
+        v.widgets.inactive.bg_fill = lerp_color(t.surface, t.text_secondary, 0.38);
+        v.widgets.inactive.fg_stroke = Stroke::new(2.0_f32, t.accent);
+        ui.add(slider)
+    })
+    .inner
+}
+
+/// Align both the hint and the editable galley to the field's vertical midpoint.
+pub fn single_line(value: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(value).vertical_align(Align::Center)
+}
+
 pub fn text_input(
     ui: &mut Ui,
     label: &str,
@@ -701,18 +724,15 @@ pub fn text_input(
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
         .inner_margin(Margin::symmetric(INPUT_PAD_X as i8, 0))
         .show(ui, |ui| {
-            ui.set_min_height(CONTROL_H);
-            ui.centered_and_justified(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(value)
-                        .frame(false)
-                        .hint_text(hint)
-                        .text_color(t.text_primary)
-                        .desired_width(f32::INFINITY)
-                        .font(theme::font_body()),
-                )
-            })
-            .inner
+            ui.add_sized(
+                [ui.available_width(), CONTROL_H],
+                single_line(value)
+                    .margin(Margin::ZERO)
+                    .frame(false)
+                    .hint_text(hint)
+                    .text_color(t.text_primary)
+                    .font(theme::font_body()),
+            )
         });
     let resp = frame_resp.inner;
     if resp.has_focus() && !has_err {
@@ -766,9 +786,10 @@ pub fn password_input(
             ui.horizontal(|ui| {
                 let edit_w = (ui.available_width() - 28.0 - ui.spacing().item_spacing.x).max(60.0);
                 let resp = ui.add_sized(
-                    [edit_w, CONTROL_H - 4.0],
-                    egui::TextEdit::singleline(value)
+                    [edit_w, CONTROL_H],
+                    single_line(value)
                         .password(!*reveal)
+                        .margin(Margin::ZERO)
                         .frame(false)
                         .hint_text(hint)
                         .text_color(t.text_primary)
@@ -905,6 +926,16 @@ pub fn tool_row(
     width: f32,
     options: ToolRow<'_>,
 ) -> (bool, bool) {
+    tool_entry(ui, id_salt, width, false, options)
+}
+
+pub fn tool_entry(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    width: f32,
+    tile: bool,
+    options: ToolRow<'_>,
+) -> (bool, bool) {
     let ToolRow {
         icon,
         title,
@@ -915,13 +946,31 @@ pub fn tool_row(
     let t = theme::tokens(ui.ctx());
     let detailed = width >= 340.0;
     let (r, _) = ui.allocate_exact_size(
-        Vec2::new(width, if detailed { 56.0 } else { 42.0 }),
+        Vec2::new(
+            width,
+            if tile {
+                156.0
+            } else if detailed {
+                56.0
+            } else {
+                42.0
+            },
+        ),
         Sense::hover(),
     );
     let id = ui.id().with(id_salt);
-    let star = Rect::from_center_size(r.right_center() - Vec2::new(17.0, 0.0), Vec2::splat(32.0));
+    let star_center = if tile {
+        r.right_top() + Vec2::new(-29.0, 30.0)
+    } else {
+        r.right_center() - Vec2::new(17.0, 0.0)
+    };
+    let star = Rect::from_center_size(star_center, Vec2::splat(32.0));
     let open = ui.interact(
-        Rect::from_min_max(r.min, r.max - Vec2::new(34.0, 0.0)),
+        if tile {
+            r
+        } else {
+            Rect::from_min_max(r.min, r.max - Vec2::new(34.0, 0.0))
+        },
         id,
         Sense::click(),
     );
@@ -953,36 +1002,70 @@ pub fn tool_row(
             StrokeKind::Inside,
         );
     }
-    icons::paint_library(
-        p,
-        r.left_center() + Vec2::new(22.0, 0.0),
-        icons::LibraryIcon::Tool(icon),
-        18.0,
-        color,
-    );
-    let text = r.left_center() + Vec2::new(43.0, 0.0);
-    let max = star.left() - text.x - 4.0;
-    let shown = ellipsize_px(ui, title, &theme::font_body(), max);
-    let truncated = shown != title;
-    p.text(
-        text - Vec2::new(0.0, if detailed { 10.0 } else { 0.0 }),
-        Align2::LEFT_CENTER,
-        shown,
-        theme::font_body(),
-        t.text_primary,
-    );
-    if detailed {
-        p.text(
-            text + Vec2::new(0.0, 10.0),
-            Align2::LEFT_CENTER,
-            ellipsize_px(ui, description, &theme::font_caption(), max),
-            theme::font_caption(),
-            t.text_secondary,
+    let truncated = if tile {
+        p.rect_stroke(
+            r,
+            8,
+            Stroke::new(1.0_f32, lerp_color(t.border_soft, color, k * 0.65)),
+            StrokeKind::Inside,
         );
-    }
+        let center = r.min + Vec2::splat(40.0);
+        p.rect_filled(
+            Rect::from_center_size(center, Vec2::splat(42.0)),
+            11,
+            lerp_color(t.surface, color, if t.dark { 0.2 } else { 0.1 }),
+        );
+        icons::paint_library(p, center, icons::LibraryIcon::Tool(icon), 24.0, color);
+        let max = width - 40.0;
+        let shown = ellipsize_px(ui, title, &theme::font_section_lg(), max);
+        p.text(
+            r.min + Vec2::new(20.0, 72.0),
+            Align2::LEFT_TOP,
+            &shown,
+            theme::font_section_lg(),
+            t.text_primary,
+        );
+        let desc = p.layout(
+            description.to_owned(),
+            FontId::proportional(14.0),
+            lerp_color(t.text_secondary, t.text_primary, 0.22),
+            max,
+        );
+        p.galley(r.min + Vec2::new(20.0, 100.0), desc, t.text_secondary);
+        shown != title
+    } else {
+        icons::paint_library(
+            p,
+            r.left_center() + Vec2::new(22.0, 0.0),
+            icons::LibraryIcon::Tool(icon),
+            18.0,
+            color,
+        );
+        let text = r.left_center() + Vec2::new(43.0, 0.0);
+        let max = star.left() - text.x - 4.0;
+        let shown = ellipsize_px(ui, title, &theme::font_body(), max);
+        let truncated = shown != title;
+        p.text(
+            text - Vec2::new(0.0, if detailed { 10.0 } else { 0.0 }),
+            Align2::LEFT_CENTER,
+            shown,
+            theme::font_body(),
+            t.text_primary,
+        );
+        if detailed {
+            p.text(
+                text + Vec2::new(0.0, 10.0),
+                Align2::LEFT_CENTER,
+                ellipsize_px(ui, description, &theme::font_caption(), max),
+                theme::font_caption(),
+                t.text_secondary,
+            );
+        }
+        truncated
+    };
     if is_fav {
         icons::paint_star(p, star.shrink(7.0), true, t.accent);
-    } else if hot {
+    } else if tile || hot {
         icons::paint_library(
             p,
             star.center(),
@@ -1044,14 +1127,17 @@ pub fn quick_action_tile(
     );
     let origin = r.min + Vec2::splat(16.0);
     let tile = Rect::from_min_size(origin, Vec2::splat(36.0));
-    p.rect_filled(
-        tile,
-        10,
-        lerp_color(t.surface, ink, if t.dark { 0.18 } else { 0.10 }),
-    );
-    icons::paint_shortcut(p, tile.center(), icon, ink);
+    p.rect_filled(tile, 10, lerp_color(t.surface, ink, 0.10));
+    icons::paint_library(p, tile.center(), icons::LibraryIcon::Tool(icon), 22.0, ink);
     let arrow = r.right_top() + Vec2::new(-23.0 + k * 2.0, 23.0 - k * 2.0);
-    let stroke = Stroke::new(1.4_f32, lerp_color(t.border_strong, ink, k));
+    let stroke = Stroke::new(
+        1.4_f32,
+        if t.dark {
+            ink.linear_multiply(k)
+        } else {
+            lerp_color(t.border_strong, ink, k)
+        },
+    );
     p.line_segment(
         [arrow + Vec2::new(-5.0, 5.0), arrow + Vec2::new(5.0, -5.0)],
         stroke,
@@ -1393,17 +1479,21 @@ pub fn drop_zone_hero(ui: &mut Ui, width: f32) -> bool {
     let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
     let hot = dragging || resp.hovered() || resp.has_focus();
     let p = ui.painter();
-    let ink = Color32::from_rgb(70, 58, 193);
-    let white = Color32::WHITE;
-    p.rect_filled(
-        r,
-        16,
-        if hot {
-            Color32::from_rgb(75, 64, 204)
-        } else {
-            ink
-        },
-    );
+    let t = theme::tokens(ui.ctx());
+    let (ink, hover, white) = if t.dark {
+        (
+            Color32::from_rgb(70, 58, 193),
+            Color32::from_rgb(75, 64, 204),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(66, 65, 160),
+            Color32::from_rgb(72, 70, 173),
+            t.surface_elevated,
+        )
+    };
+    p.rect_filled(r, 16, if hot { hover } else { ink });
     let x = r.left() + 32.0;
     let at = |y| Pos2::new(x, r.top() + y);
     p.text(
@@ -1439,64 +1529,169 @@ pub fn drop_zone_hero(ui: &mut Ui, width: f32) -> bool {
         FontId::proportional(14.0),
         ink,
     );
-    if width > 550.0 {
-        let c = r.right_center() - Vec2::new((width * 0.19).clamp(112.0, 235.0), 0.0);
-        let art = p.with_clip_rect(r.shrink2(Vec2::new(16.0, 0.0)));
-        for radius in [84.0, 119.0, 160.0, 208.0, 265.0, 332.0] {
-            if radius < width - 390.0 - (r.right() - c.x) {
-                art.circle_stroke(
-                    c,
-                    radius,
-                    Stroke::new(1.0_f32, Color32::from_white_alpha(32)),
+    if width > 550.0 && ui.is_rect_visible(r) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(25));
+        let phase = (ui.input(|i| i.time).rem_euclid(8.0) as f32) * std::f32::consts::TAU / 8.0;
+        paint_workspace_stack(p, r, white, phase);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// All motion shares one periodic clock, so the stack never jumps at the seam.
+fn paint_workspace_stack(p: &Painter, r: Rect, paper: Color32, phase: f32) {
+    let width = r.width();
+    let center = r.right_center() - Vec2::new((width * 0.19).clamp(112.0, 235.0), 0.0);
+    let art = p.with_clip_rect(r.shrink2(Vec2::new(16.0, 0.0)));
+    let reach = center.x - r.left() - 366.0;
+    for (i, radius) in [84.0, 119.0, 160.0, 208.0, 265.0, 332.0]
+        .into_iter()
+        .enumerate()
+    {
+        if radius + 6.0 < reach {
+            let wave = (phase * 2.0 - i as f32 * 0.9).sin();
+            art.circle_stroke(
+                center,
+                radius + 5.0 * wave,
+                Stroke::new(
+                    1.0_f32,
+                    Color32::from_white_alpha((32.0 + wave * 12.0) as u8),
+                ),
+            );
+        }
+    }
+    let c = center + Vec2::new(3.0 * phase.sin(), -5.0 * (2.0 * phase).sin());
+    // A tilted orbit passes behind the paper and in front of its lower edge.
+    let span = (r.right() - center.x - 24.0).min(165.0);
+    let orbit = |a: f32| {
+        c + egui::emath::Rot2::from_angle(-0.14) * Vec2::new(span * a.cos(), 49.0 * a.sin())
+    };
+    let draw_orbit = |front: bool| {
+        let start = if front { 0.0 } else { std::f32::consts::PI };
+        art.line(
+            (0..=72)
+                .map(|i| orbit(start + i as f32 * std::f32::consts::PI / 72.0))
+                .collect(),
+            Stroke::new(
+                1.0_f32,
+                Color32::from_white_alpha(if front { 85 } else { 45 }),
+            ),
+        );
+        for offset in [0.0, std::f32::consts::PI] {
+            let head = phase + offset;
+            for i in (0..28).rev() {
+                let a = head - i as f32 * 0.018;
+                if (a.sin() >= 0.0) != front {
+                    continue;
+                }
+                let k = 1.0 - i as f32 / 28.0;
+                let pos = orbit(a);
+                let tint = if offset == 0.0 {
+                    Color32::from_rgb(143, 237, 255)
+                } else {
+                    Color32::from_rgb(255, 206, 165)
+                };
+                art.line_segment(
+                    [pos, orbit(a - 0.019)],
+                    Stroke::new(2.6 * k, tint.linear_multiply(k * k)),
                 );
+                if i == 0 {
+                    for (size, opacity) in [(10.0, 0.10), (6.0, 0.22), (3.6, 1.0)] {
+                        art.circle_filled(pos, size, tint.linear_multiply(opacity));
+                    }
+                    art.circle_filled(pos, 2.0, Color32::WHITE);
+                }
             }
         }
-        for (dx, angle, color) in [
-            (-32.0, -0.32, Color32::from_rgb(137, 129, 244)),
-            (32.0, 0.32, Color32::from_rgb(181, 183, 255)),
-            (0.0, 0.08, white),
-        ] {
-            let rot = egui::emath::Rot2::from_angle(angle);
-            let point = |x, y| {
-                c + Vec2::new(dx, if dx == 0.0 { -4.0 } else { 5.0 }) + rot * Vec2::new(x, y)
-            };
+    };
+    draw_orbit(false);
+    let fan = 0.5 + 0.5 * (phase - 0.6).cos();
+    for (side, color) in [
+        (-1.0_f32, Color32::from_rgb(137, 129, 244)),
+        (1.0, Color32::from_rgb(181, 183, 255)),
+        (0.0, paper),
+    ] {
+        let angle = if side == 0.0 {
+            0.055 + 0.06 * phase.sin()
+        } else {
+            side * (0.18 + 0.23 * fan)
+        };
+        let rot = egui::emath::Rot2::from_angle(angle);
+        let lift = if side == 0.0 {
+            -4.0
+        } else {
+            5.0 + 3.0 * (2.0 * phase + side).sin()
+        };
+        let point = |x, y| c + Vec2::new(side * (23.0 + 15.0 * fan), lift) + rot * Vec2::new(x, y);
+        let fold = 21.0 + 3.0 * (2.0 * phase).cos();
+        let sheet = [
+            point(-42.0, -55.0),
+            point(42.0 - fold, -55.0),
+            point(42.0, -55.0 + fold),
+            point(42.0, 55.0),
+            point(-42.0, 55.0),
+        ];
+        for depth in [6.0, 3.0] {
             art.add(egui::Shape::convex_polygon(
-                vec![
-                    point(-42.0, -55.0),
-                    point(19.0, -55.0),
-                    point(42.0, -32.0),
-                    point(42.0, 55.0),
-                    point(-42.0, 55.0),
-                ],
-                color,
+                sheet.iter().map(|pt| *pt + Vec2::new(0.0, depth)).collect(),
+                Color32::from_black_alpha(15),
                 Stroke::NONE,
             ));
-            if dx == 0.0 {
-                art.add(egui::Shape::convex_polygon(
-                    vec![point(19.0, -55.0), point(42.0, -32.0), point(19.0, -32.0)],
-                    Color32::from_rgb(210, 211, 255),
-                    Stroke::NONE,
-                ));
-                for (y, end) in [(6.0, 25.0), (18.0, 25.0), (30.0, 9.0)] {
-                    art.line_segment(
-                        [point(-25.0, y), point(end, y)],
-                        Stroke::new(4.0_f32, Color32::from_rgb(201, 204, 246)),
-                    );
-                }
-                let tag = Rect::from_center_size(point(-21.0, -17.0), Vec2::new(60.0, 28.0));
-                art.rect_filled(tag, 6, Color32::from_rgb(230, 68, 91));
-                art.text(
-                    tag.center(),
-                    Align2::CENTER_CENTER,
-                    "PDF",
-                    FontId::proportional(16.0),
-                    white,
+        }
+        art.add(egui::Shape::convex_polygon(
+            sheet.to_vec(),
+            color,
+            Stroke::NONE,
+        ));
+        if side == 0.0 {
+            art.add(egui::Shape::convex_polygon(
+                vec![sheet[1], sheet[2], point(42.0 - fold, -55.0 + fold)],
+                Color32::from_rgb(210, 211, 255),
+                Stroke::NONE,
+            ));
+            for (y, end) in [(6.0, 25.0), (18.0, 25.0), (30.0, 9.0)] {
+                let pulse = (phase * 2.0 - y * 0.09).cos();
+                art.line_segment(
+                    [point(-25.0, y), point(end + 4.0 * pulse, y)],
+                    Stroke::new(4.0_f32, Color32::from_rgb(192, 197, 244)),
+                );
+            }
+            let tag = Rect::from_center_size(point(-21.0, -17.0), Vec2::new(60.0, 28.0));
+            art.rect_filled(
+                tag.translate(Vec2::new(0.0, 3.0)),
+                6,
+                Color32::from_black_alpha(20),
+            );
+            art.rect_filled(tag, 6, Color32::from_rgb(230, 68, 91));
+            art.text(
+                tag.center(),
+                Align2::CENTER_CENTER,
+                "PDF",
+                FontId::proportional(16.0),
+                paper,
+            );
+        }
+    }
+    draw_orbit(true);
+    if span > 120.0 {
+        for (x, y, offset) in [
+            (-0.78, -46.0, 0.0),
+            (0.68, -60.0, 2.0),
+            (0.74, 48.0, 4.0),
+            (-0.90, 32.0, 1.0),
+        ] {
+            let k = (0.5 + 0.5 * (phase * 2.0 + offset).sin()).powi(3);
+            let pos = center + Vec2::new(span * x, y + 4.0 * (phase + offset).cos());
+            let size = 2.0 + 5.0 * k;
+            for axis in [Vec2::X, Vec2::Y] {
+                art.line_segment(
+                    [pos - axis * size, pos + axis * size],
+                    Stroke::new(1.5_f32, Color32::from_white_alpha((65.0 + 185.0 * k) as u8)),
                 );
             }
         }
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
 }
 
 pub fn drop_zone(ui: &mut Ui, width: f32, height: f32, title: &str, subtitle: &str) -> bool {
@@ -1529,7 +1724,7 @@ pub fn drop_zone(ui: &mut Ui, width: f32, height: f32, title: &str, subtitle: &s
     let center = |dy| r.center() + Vec2::new(0.0, dy - content * 0.5);
     let tile = Rect::from_center_size(center(side * 0.5), Vec2::splat(side));
     p.rect_filled(tile, 12, t.accent_soft);
-    icons::paint_ui_icon(&p, tile.shrink(side * 0.24), UiIcon::Upload, t.accent);
+    icons::paint_ui_icon(&p, tile.shrink(side * 0.22), UiIcon::FileUp, t.accent);
     let mut y = side + 12.0;
     for galley in [heading, detail] {
         let size = galley.size();
@@ -1610,17 +1805,16 @@ pub fn empty_state(
 // =============================================================================
 
 pub fn tool_header(ui: &mut Ui, icon: IconKind, title: &str, description: &str) {
+    section_header(ui, icons::LibraryIcon::Tool(icon), title, description);
+}
+
+pub fn section_header(ui: &mut Ui, icon: icons::LibraryIcon, title: &str, description: &str) {
     let t = theme::tokens(ui.ctx());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SP_12;
         let (br, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
         ui.painter().rect_filled(br, RADIUS_CARD, t.accent_soft);
-        match icon {
-            IconKind::Organize | IconKind::Merge | IconKind::Compress | IconKind::PdfToImages => {
-                icons::paint_shortcut(ui.painter(), br.center(), icon, t.accent)
-            }
-            _ => icons::paint_icon_mono(ui.painter(), br.shrink(11.0), icon, t.accent),
-        }
+        icons::paint_library(ui.painter(), br.center(), icon, 26.0, t.accent);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = SP_4;
             ui.label(theme::type_page_title(title, t));
@@ -1631,15 +1825,43 @@ pub fn tool_header(ui: &mut Ui, icon: IconKind, title: &str, description: &str) 
     });
 }
 
+pub fn pdf_badge(painter: &Painter, center: Pos2) {
+    let pt = |x, y| center + Vec2::new(x, y);
+    let paper = Color32::from_rgb(246, 247, 255);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pt(-9.0, -13.0),
+            pt(3.0, -13.0),
+            pt(10.0, -6.0),
+            pt(10.0, 13.0),
+            pt(-9.0, 13.0),
+        ],
+        paper,
+        Stroke::new(0.8_f32, Color32::from_rgb(178, 185, 207)),
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![pt(3.0, -13.0), pt(3.0, -6.0), pt(10.0, -6.0)],
+        Color32::from_rgb(165, 175, 203),
+        Stroke::NONE,
+    ));
+    let tab = Rect::from_center_size(pt(-1.5, 4.0), Vec2::new(25.0, 13.0));
+    painter.rect_filled(tab, 3, Color32::from_rgb(206, 44, 65));
+    painter.text(
+        tab.center(),
+        Align2::CENTER_CENTER,
+        "PDF",
+        FontId::proportional(9.5),
+        Color32::WHITE,
+    );
+}
+
 pub fn file_header(ui: &mut Ui, name: &str, meta_line: &str) -> (bool, bool) {
     let t = theme::tokens(ui.ctx());
     let mut result = (false, false);
     card(ui, 12, |ui| {
         ui.horizontal(|ui| {
             let (tile, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-            ui.painter()
-                .rect_filled(tile, RADIUS_CONTROL, t.accent_soft);
-            icons::paint_ui_icon(ui.painter(), tile.shrink(8.0), UiIcon::File, t.accent);
+            pdf_badge(ui.painter(), tile.center());
             let w = (ui.available_width() - 88.0).max(20.0);
             ui.vertical(|ui| {
                 ui.set_width(w);
@@ -1692,7 +1914,41 @@ pub struct FileRow<'a> {
     pub reorderable: bool,
 }
 
+pub fn page_count_label(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "page" } else { "pages" })
+}
+
 pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -> FileRowOutput {
+    file_row_inner(ui, index, total, options, None, false).0
+}
+
+pub fn recent_file_row(
+    ui: &mut Ui,
+    index: usize,
+    total: usize,
+    options: FileRow<'_>,
+) -> FileRowOutput {
+    file_row_inner(ui, index, total, options, None, true).0
+}
+
+pub fn merge_file_row(
+    ui: &mut Ui,
+    index: usize,
+    total: usize,
+    options: FileRow<'_>,
+    range: &mut String,
+) -> (FileRowOutput, Response) {
+    file_row_inner(ui, index, total, options, Some(range), false)
+}
+
+fn file_row_inner(
+    ui: &mut Ui,
+    index: usize,
+    total: usize,
+    options: FileRow<'_>,
+    range: Option<&mut String>,
+    recent: bool,
+) -> (FileRowOutput, Response) {
     let FileRow {
         name,
         full_path,
@@ -1702,8 +1958,16 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
     } = options;
     let t = theme::tokens(ui.ctx());
     let avail_w = ui.available_width().max(260.0);
-    let row_h = 46.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
+    let merge = range.is_some();
+    let inline = merge && avail_w >= 580.0;
+    let row_h = if inline {
+        64.0
+    } else if merge {
+        104.0
+    } else {
+        46.0
+    };
+    let (rect, row_response) = ui.allocate_exact_size(Vec2::new(avail_w, row_h), Sense::hover());
     let mut out = FileRowOutput {
         rect,
         clicked: false,
@@ -1729,19 +1993,25 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
     );
 
     // Fixed aligned column grid: # | icon tile + filename | metadata | status pill | action buttons
+    let mid_y = if merge {
+        rect.top() + 32.0
+    } else {
+        rect.center().y
+    };
     let x_idx = rect.left() + SP_12;
     let x_icon = rect.left() + 34.0;
     let x_name = x_icon + 32.0;
-    let act_w = if reorderable { 98.0 } else { 36.0 };
+    let act_w = if reorderable { 108.0 } else { 36.0 };
     let badge_w = if badge.is_some() { 84.0 } else { 0.0 };
-    let meta_w = if !meta.is_empty() && avail_w > 480.0 + badge_w {
-        130.0
+    let meta_w = if !merge && !meta.is_empty() && avail_w > 480.0 + badge_w {
+        150.0
     } else {
         0.0
     };
 
     let x_act = rect.right() - SP_8 - act_w;
     let x_badge = x_act
+        - if inline { 216.0 } else { 0.0 }
         - if badge.is_some() {
             SP_12 + badge_w
         } else {
@@ -1752,27 +2022,29 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
 
     let painter = ui.painter();
     painter.text(
-        Pos2::new(x_idx, rect.center().y),
+        Pos2::new(x_idx, mid_y),
         Align2::LEFT_CENTER,
         format!("{}", index + 1),
         theme::font_caption(),
         t.text_muted,
     );
-    let icon_box =
-        Rect::from_center_size(Pos2::new(x_icon + 10.0, rect.center().y), Vec2::splat(28.0));
-    painter.rect(
-        icon_box,
-        CornerRadius::same(RADIUS_CONTROL),
-        lerp_color(t.surface_subtle, t.accent_soft, k),
-        Stroke::new(1.0_f32, lerp_color(t.border_soft, t.accent_border, k)),
-        StrokeKind::Middle,
-    );
-    icons::paint_ui_icon(painter, icon_box.shrink(6.0), UiIcon::File, t.accent);
-
+    let icon_box = Rect::from_center_size(Pos2::new(x_icon + 10.0, mid_y), Vec2::splat(28.0));
+    if recent || merge {
+        pdf_badge(painter, icon_box.center());
+    } else {
+        painter.rect(
+            icon_box,
+            CornerRadius::same(RADIUS_CONTROL),
+            lerp_color(t.surface_subtle, t.accent_soft, k),
+            Stroke::new(1.0_f32, lerp_color(t.border_soft, t.accent_border, k)),
+            StrokeKind::Middle,
+        );
+        icons::paint_ui_icon(painter, icon_box.shrink(5.0), UiIcon::Image, t.accent);
+    }
     let shown = ellipsize_px(ui, name, &theme::font_body(), max_name_w);
     let name_rect = Rect::from_min_max(
         Pos2::new(x_name, rect.top() + 4.0),
-        Pos2::new(x_name + max_name_w, rect.bottom() - 4.0),
+        Pos2::new(x_name + max_name_w, mid_y + 19.0),
     );
     let name_resp = ui
         .interact(
@@ -1791,7 +2063,7 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
         );
     }
     painter.text(
-        Pos2::new(x_name, rect.center().y),
+        Pos2::new(x_name, mid_y - if merge { 10.0 } else { 0.0 }),
         Align2::LEFT_CENTER,
         shown,
         theme::font_body(),
@@ -1804,10 +2076,18 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
         out.clicked = true;
     }
 
-    if meta_w > 0.0 && !meta.is_empty() {
+    if merge {
+        painter.text(
+            Pos2::new(x_name, mid_y + 11.0),
+            Align2::LEFT_CENTER,
+            ellipsize_px(ui, meta, &theme::font_caption(), max_name_w),
+            theme::font_caption(),
+            t.text_secondary,
+        );
+    } else if meta_w > 0.0 && !meta.is_empty() {
         let shown_meta = ellipsize_px(ui, meta, &theme::font_caption(), meta_w);
         painter.text(
-            Pos2::new(x_meta, rect.center().y),
+            Pos2::new(x_meta, mid_y),
             Align2::LEFT_CENTER,
             shown_meta,
             theme::font_caption(),
@@ -1823,7 +2103,7 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
             ToastKind::Info => (t.info, t.info_bg, t.info_border),
         };
         let pill_r = Rect::from_min_size(
-            Pos2::new(x_badge, rect.center().y - 11.0),
+            Pos2::new(x_badge, mid_y - 11.0),
             Vec2::new(badge_w - 4.0, 22.0),
         );
         painter.rect(
@@ -1844,7 +2124,7 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
 
     // Actions pinned flush to the right edge
     let rem_r = Rect::from_center_size(
-        Pos2::new(rect.right() - SP_20 - 4.0, rect.center().y),
+        Pos2::new(rect.right() - SP_20 - 4.0, mid_y),
         Vec2::splat(28.0),
     );
     let rem_resp = ui
@@ -1853,7 +2133,11 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
             ui.id().with(("frow_rem", index, name)),
             Sense::click(),
         )
-        .on_hover_text("Remove");
+        .on_hover_text(if recent {
+            "Remove from recent files"
+        } else {
+            "Remove"
+        });
     rem_resp.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
@@ -1867,16 +2151,40 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
     if rem_resp.has_focus() {
         painter.rect_stroke(rem_r, RADIUS_CONTROL, t.focus_ring(), StrokeKind::Inside);
     }
-    icons::paint_ui_icon(
-        painter,
-        rem_r.shrink(6.0),
-        UiIcon::Trash,
-        if rem_resp.hovered() {
-            t.error
-        } else {
-            t.text_secondary
-        },
-    );
+    if recent {
+        let pt = |x, y| rem_r.center() + Vec2::new(x, y);
+        let stroke = Stroke::new(1.65_f32, t.error);
+        painter.line_segment([pt(-8.0, -5.0), pt(8.0, -5.0)], stroke);
+        painter.line(
+            vec![pt(-3.0, -5.0), pt(-2.0, -8.0), pt(2.0, -8.0), pt(3.0, -5.0)],
+            stroke,
+        );
+        painter.line(
+            vec![
+                pt(-6.0, -5.0),
+                pt(-5.0, 7.0),
+                pt(-4.0, 8.0),
+                pt(4.0, 8.0),
+                pt(5.0, 7.0),
+                pt(6.0, -5.0),
+            ],
+            stroke,
+        );
+        for x in [-2.0, 2.0] {
+            painter.line_segment([pt(x, -1.5), pt(x, 4.5)], stroke);
+        }
+    } else {
+        icons::paint_ui_icon(
+            painter,
+            rem_r.shrink(6.0),
+            UiIcon::Trash,
+            if rem_resp.hovered() {
+                t.error
+            } else {
+                t.text_secondary
+            },
+        );
+    }
     if rem_resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
@@ -1885,14 +2193,8 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
     }
 
     if reorderable {
-        let dn_r = Rect::from_center_size(
-            Pos2::new(rem_r.left() - 34.0, rect.center().y),
-            Vec2::splat(30.0),
-        );
-        let up_r = Rect::from_center_size(
-            Pos2::new(dn_r.left() - 34.0, rect.center().y),
-            Vec2::splat(30.0),
-        );
+        let dn_r = Rect::from_center_size(Pos2::new(rem_r.left() - 22.0, mid_y), Vec2::splat(30.0));
+        let up_r = Rect::from_center_size(Pos2::new(dn_r.left() - 19.0, mid_y), Vec2::splat(30.0));
         let can_dn = index + 1 < total;
         let can_up = index > 0;
         let move_control = |rect, direction: &str, id, enabled| {
@@ -1956,7 +2258,7 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
             if can_dn {
                 t.text_secondary
             } else {
-                t.text_muted
+                t.text_muted.linear_multiply(0.42)
             },
         );
         icons::paint_ui_icon(
@@ -1966,7 +2268,7 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
             if can_up {
                 t.text_secondary
             } else {
-                t.text_muted
+                t.text_muted.linear_multiply(0.42)
             },
         );
         if can_dn
@@ -1984,7 +2286,50 @@ pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -
             out.move_up = true;
         }
     }
-    out
+    if let Some(range) = range {
+        let x = if inline { x_act - 216.0 } else { x_name };
+        let y = if inline { mid_y } else { rect.bottom() - 24.0 };
+        let end = if inline {
+            x_act - SP_12
+        } else {
+            rect.right() - SP_16
+        };
+        painter.text(
+            Pos2::new(x, y),
+            Align2::LEFT_CENTER,
+            "Pages",
+            theme::font_body(),
+            t.text_secondary,
+        );
+        let field = Rect::from_min_max(Pos2::new(x + 48.0, y - 16.0), Pos2::new(end, y + 16.0));
+        let mut editor = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(field)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let edit = editor.add(
+            single_line(range)
+                .id_salt(("merge_range", index, full_path))
+                .hint_text("All pages")
+                .font(theme::font_body())
+                .margin(egui::Margin::symmetric(10, 6))
+                .desired_width((field.width() - 20.0).max(24.0)),
+        );
+        edit.on_hover_text("Leave blank for all pages, or enter a range such as 1-3, 5");
+    }
+    // The editor and action controls must never overlap the drag target.
+    let file_area = Rect::from_min_max(rect.min, Pos2::new(x_badge, mid_y + 32.0));
+    let drag = if merge {
+        ui.interact(
+            file_area.intersect(rect),
+            ui.id().with(("merge_drag", index)),
+            Sense::drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::Grab)
+    } else {
+        row_response
+    };
+    (out, drag)
 }
 
 // =============================================================================
@@ -2000,13 +2345,7 @@ pub fn tool_workspace(
 ) {
     let t = theme::tokens(ui.ctx());
     let avail_w = ui.available_width();
-    let screen_h = ui.ctx().screen_rect().height();
-    let top = ui.cursor().top();
-    let bottom = ui.clip_rect().bottom();
-    let avail_h = ui
-        .available_height()
-        .max((bottom - top - SP_16).max(300.0))
-        .min(screen_h);
+    let avail_h = ui.available_height().max(300.0);
     // Preserve a useful options rail without exceeding the width available to
     // the workspace. The previous independent minimum widths overflowed on
     // compact windows (and could hide the right hand controls entirely).
@@ -2034,7 +2373,7 @@ pub fn tool_workspace(
             },
         );
 
-        // Right fixed OptionsCard with scrollable options + sticky bottom action
+        // Keep the action next to the summary, scrolling only long option lists.
         ui.allocate_ui_with_layout(
             Vec2::new(right_w, avail_h),
             Layout::top_down(Align::LEFT),
@@ -2048,12 +2387,13 @@ pub fn tool_workspace(
                     .show(ui, |ui| {
                         ui.set_width(right_w - SP_32 - 2.0);
                         let inner_max_h = (avail_h - SP_32 - 2.0).max(160.0);
-                        ui.set_min_height(inner_max_h);
+
                         if !options_title.is_empty() {
                             ui.label(theme::type_section_title(options_title, t));
                             ui.add_space(SP_12);
                         }
-                        let footer_reserve = 78.0;
+                        let footer_reserve =
+                            CONTROL_H + 2.0 * SP_12 + 1.0 + 2.0 * ui.spacing().item_spacing.y;
                         let scroll_h = (inner_max_h - footer_reserve - 44.0).max(96.0);
                         egui::ScrollArea::vertical()
                             .id_salt(("tool_opts_scroll", options_title))
@@ -2149,6 +2489,7 @@ pub struct ThumbnailTile {
     pub page_num: u32,
     pub rotation_deg: i32,
     pub selected: bool,
+    pub previewed: bool,
     pub is_dragging: bool,
 }
 
@@ -2163,6 +2504,7 @@ pub fn thumbnail_tile(
         page_num,
         rotation_deg,
         selected,
+        previewed,
         is_dragging,
     } = options;
     let t = theme::tokens(ui.ctx());
@@ -2181,7 +2523,7 @@ pub fn thumbnail_tile(
     } else {
         t.bg_app
     };
-    let stroke = if selected {
+    let stroke = if selected || previewed {
         t.selection_ring()
     } else if resp.hovered() {
         t.hairline_strong()

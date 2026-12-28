@@ -884,12 +884,24 @@ impl ViewerState {
 
                     navigation(ui);
                     let can_prev = self.current_page > 0;
-                    if ui_kit::secondary_button(ui, "Prev", can_prev).clicked() {
+                    if ui_kit::icon_button(
+                        ui,
+                        32.0,
+                        false,
+                        can_prev,
+                        false,
+                        "Previous page",
+                        |p, r, c| icons::paint_ui_icon(p, r, UiIcon::Back, c),
+                    )
+                    .clicked()
+                    {
                         self.jump_to_page(self.current_page.saturating_sub(1));
                     }
                     let page_resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.page_input)
+                        ui_kit::single_line(&mut self.page_input)
                             .desired_width(44.0)
+                            .horizontal_align(Align::Center)
+                            .margin(egui::Margin::symmetric(4, 6))
                             .font(theme::font_body()),
                     );
                     if page_resp.lost_focus() {
@@ -898,7 +910,17 @@ impl ViewerState {
                     self.page_input_has_focus = page_resp.has_focus();
                     ui.add(egui::Label::new(theme::type_caption(format!("/ {total}"), t)).extend());
                     let can_next = self.current_page + 1 < total;
-                    if ui_kit::secondary_button(ui, "Next", can_next).clicked() {
+                    if ui_kit::icon_button(
+                        ui,
+                        32.0,
+                        false,
+                        can_next,
+                        false,
+                        "Next page",
+                        |p, r, c| icons::paint_ui_icon(p, r, UiIcon::Forward, c),
+                    )
+                    .clicked()
+                    {
                         self.jump_to_page((self.current_page + 1).min(total.saturating_sub(1)));
                     }
 
@@ -938,13 +960,25 @@ impl ViewerState {
                     {
                         self.zoom_by(ZOOM_STEP);
                     }
-                    if ui_kit::ghost_button(ui, "Fit width", zoom_mode == ZoomMode::FitWidth, true)
-                        .clicked()
+                    if ui_kit::ghost_button_with_icon(
+                        ui,
+                        Some(UiIcon::FitWidth),
+                        "Fit width",
+                        zoom_mode == ZoomMode::FitWidth,
+                        true,
+                    )
+                    .clicked()
                     {
                         self.zoom_mode = ZoomMode::FitWidth;
                     }
-                    if ui_kit::ghost_button(ui, "Fit page", zoom_mode == ZoomMode::FitPage, true)
-                        .clicked()
+                    if ui_kit::ghost_button_with_icon(
+                        ui,
+                        Some(UiIcon::FitPage),
+                        "Fit page",
+                        zoom_mode == ZoomMode::FitPage,
+                        true,
+                    )
+                    .clicked()
                     {
                         self.zoom_mode = ZoomMode::FitPage;
                     }
@@ -984,9 +1018,15 @@ impl ViewerState {
 
                     ui.separator();
 
-                    if ui_kit::ghost_button(ui, "Contents", self.sidebar_open, true)
-                        .on_hover_text("Toggle table of contents and page thumbnails")
-                        .clicked()
+                    if ui_kit::ghost_button_with_icon(
+                        ui,
+                        Some(UiIcon::Contents),
+                        "Contents",
+                        self.sidebar_open,
+                        true,
+                    )
+                    .on_hover_text("Toggle table of contents and page thumbnails")
+                    .clicked()
                     {
                         self.sidebar_open = !self.sidebar_open;
                     }
@@ -995,9 +1035,19 @@ impl ViewerState {
                     } else {
                         "Full screen"
                     };
-                    if ui_kit::ghost_button(ui, fullscreen_label, false, true)
-                        .on_hover_text("F11: toggle full screen")
-                        .clicked()
+                    if ui_kit::ghost_button_with_icon(
+                        ui,
+                        Some(if self.fullscreen {
+                            UiIcon::ExitFullscreen
+                        } else {
+                            UiIcon::Fullscreen
+                        }),
+                        fullscreen_label,
+                        false,
+                        true,
+                    )
+                    .on_hover_text("F11: toggle full screen")
+                    .clicked()
                     {
                         self.toggle_fullscreen(ui.ctx());
                     }

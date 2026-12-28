@@ -67,8 +67,8 @@ let checked = 0;
 function refresh() {
   if (lookup && Date.now() - checked < 60000) return lookup;
   checked = Date.now();
-  lookup = github('/releases/tags/v0.3.1').catch(() => null).then(release => {
-    document.querySelector('#version').textContent = 'Windows v0.3.1';
+  lookup = github('/releases/tags/v0.3.3').catch(() => null).then(release => {
+    document.querySelector('#version').textContent = 'Windows v0.3.3';
     for (const link of links) {
       const kind = link.dataset.kind;
       const file = release?.assets.find(a => a.state === 'uploaded' && formats[kind][1].test(a.name));

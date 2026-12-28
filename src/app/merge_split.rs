@@ -53,7 +53,7 @@ impl RustPdfApp {
             "Merge Summary",
             |ui| {
                 if self.merge_files.is_empty() {
-                    let h = ui.available_height().clamp(260.0, 380.0);
+                    let h = ui.available_height().max(260.0);
                     if ui_kit::drop_zone(
                         ui,
                         ui.available_width(),
@@ -67,7 +67,7 @@ impl RustPdfApp {
                     ui_kit::toolbar(ui, |ui| {
                         if ui_kit::ghost_button_with_icon(
                             ui,
-                            Some(UiIcon::Plus),
+                            Some(UiIcon::AddFile),
                             "Add PDFs",
                             false,
                             true,
@@ -98,8 +98,7 @@ impl RustPdfApp {
                     let mut remove_idx: Option<usize> = None;
                     let len = self.merge_files.len();
 
-                    let list_height =
-                        (ui.ctx().screen_rect().height() - theme::TOPBAR_H - 190.0).max(320.0);
+                    let list_height = ui.available_height().max(180.0);
                     egui::ScrollArea::vertical()
                         .id_salt("merge_files_scroll")
                         .max_height(list_height)
@@ -124,8 +123,8 @@ impl RustPdfApp {
                                 let meta_line = match (page_cnt, size_txt.is_empty()) {
                                     (0, true) => "Inspecting…".to_string(),
                                     (0, false) => size_txt,
-                                    (n, true) => format!("{} pp", n),
-                                    (n, false) => format!("{} pp · {}", n, size_txt),
+                                    (n, true) => ui_kit::page_count_label(n),
+                                    (n, false) => format!("{} · {}", ui_kit::page_count_label(n), size_txt),
                                 };
                                 let rng_err = {
                                     let r = self.merge_ranges[i].trim();
@@ -142,7 +141,7 @@ impl RustPdfApp {
                                 } else {
                                     None
                                 };
-                                let row_out = ui_kit::file_row(
+                                let (row_out, drag_resp) = ui_kit::merge_file_row(
                                     ui,
                                     i,
                                     len,
@@ -153,6 +152,7 @@ impl RustPdfApp {
                                         badge,
                                         reorderable: true,
                                     },
+                                    &mut self.merge_ranges[i],
                                 );
                                 if row_out.remove {
                                     remove_idx = Some(i);
@@ -164,27 +164,10 @@ impl RustPdfApp {
                                     swap = Some((i, i + 1));
                                 }
 
-                                let row_rect = row_out.rect;
-                                let item_rect = row_rect;
-                                // Restrict reordering to the file row; the range editor must retain text focus.
-                                let drag_resp = ui.interact(
-                                    row_rect,
-                                    ui.id().with(("merge_drag", i)),
-                                    Sense::drag(),
-                                );
-                                // Keep the range override available through a subtle inline editor.
-                                ui.horizontal(|ui| {
-                                    ui.add_space(SP_24);
-                                    ui.label(theme::type_muted("Pages", t));
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.merge_ranges[i])
-                                            .hint_text("All pages, e.g. 1-3, 5")
-                                            .desired_width(220.0),
-                                    );
-                                    if let Some(err) = rng_err {
-                                        ui.label(theme::type_error(err, t));
-                                    }
-                                });
+                                let item_rect = row_out.rect;
+                                if let Some(err) = rng_err {
+                                    ui.label(theme::type_error(err, t));
+                                }
                                 if drag_resp.drag_started() {
                                     self.merge_drag_idx = Some(i);
                                 }
@@ -329,18 +312,22 @@ impl RustPdfApp {
                             );
                         }
                         2 => {
-                            ui.add(
-                                egui::DragValue::new(&mut this.split_every_n)
-                                    .range(1..=500)
-                                    .prefix("Pages per file: "),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut this.split_every_n)
+                                        .range(1..=500)
+                                        .prefix("Pages per file: "),
+                                );
+                            });
                         }
                         3 => {
-                            ui.add(
-                                egui::DragValue::new(&mut this.split_size_kb)
-                                    .range(64..=100_000)
-                                    .prefix("Max KB per file: "),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut this.split_size_kb)
+                                        .range(64..=100_000)
+                                        .prefix("Max KB per file: "),
+                                );
+                            });
                         }
                         4 => {
                             let bm_cnt = this

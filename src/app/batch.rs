@@ -16,9 +16,9 @@ impl RustPdfApp {
 
     pub(super) fn ui_batch_workspace(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
-        ui_kit::tool_header(
+        ui_kit::section_header(
             ui,
-            IconKind::PagesPerSheet,
+            LibraryIcon::Batch,
             "Batch processing",
             "Run the same PDF task on multiple files at once.",
         );
@@ -94,8 +94,8 @@ impl RustPdfApp {
             }
             Tool::Unlock => {
                 ui.add_space(SP_8);
-                ui.horizontal(|ui| {
-                    ui.set_max_width(360.0);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width().min(360.0));
                     ui_kit::password_input(
                         ui,
                         "Shared password",
@@ -110,7 +110,7 @@ impl RustPdfApp {
                 ui.add_space(SP_8);
                 ui.horizontal(|ui| {
                     ui.label(theme::type_caption("JPEG quality:", t));
-                    ui.add(egui::Slider::new(&mut self.compress_quality, 20..=95));
+                    ui_kit::slider(ui, egui::Slider::new(&mut self.compress_quality, 20..=95));
                     ui.checkbox(&mut self.compress_strip_meta, "Strip metadata");
                 });
             }
@@ -119,8 +119,9 @@ impl RustPdfApp {
                 ui.horizontal(|ui| {
                     ui.label(theme::type_caption("Text:", t));
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.wm_text)
+                        ui_kit::single_line(&mut self.wm_text)
                             .hint_text("CONFIDENTIAL")
+                            .margin(egui::Margin::symmetric(10, 6))
                             .desired_width(220.0),
                     );
                 });
@@ -174,7 +175,7 @@ impl RustPdfApp {
                     }
                     if ui_kit::secondary_button_with_icon(
                         ui,
-                        Some(UiIcon::Plus),
+                        Some(UiIcon::AddFile),
                         "Add PDFs",
                         !self.batch_running,
                         false,
@@ -239,7 +240,7 @@ impl RustPdfApp {
                             let meta = self.file_meta_cache.get(path);
                             let pages_txt = meta
                                 .and_then(|m| m.page_count)
-                                .map(|n| format!("{} pp", n))
+                                .map(|n| n.to_string())
                                 .unwrap_or_else(|| "—".to_string());
                             let size_txt = meta
                                 .map(|m| {

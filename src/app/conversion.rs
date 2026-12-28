@@ -14,7 +14,7 @@ impl RustPdfApp {
             ui,
             |this, ui, w| {
                 if this.img2pdf_files.is_empty() {
-                    let h = ui.available_height().clamp(260.0, 380.0);
+                    let h = ui.available_height().max(260.0);
                     if ui_kit::drop_zone(ui, w, h, "Drop images here", "PNG, JPG or WebP") {
                         this.pick_images_async();
                     }
@@ -55,7 +55,8 @@ impl RustPdfApp {
                         }
                         egui::ScrollArea::vertical()
                             .id_salt("img2pdf_files_scroll")
-                            .max_height(400.0)
+                            .max_height(ui.available_height().max(180.0))
+                            .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 for (i, path) in this.img2pdf_files.iter().enumerate() {
                                     let name = path
@@ -141,7 +142,8 @@ impl RustPdfApp {
                         this.img2pdf_preset = PageSizePreset::FitToImage;
                     }
                     ui.add_space(SP_8);
-                    ui.add(
+                    ui_kit::slider(
+                        ui,
                         egui::Slider::new(&mut this.img2pdf_margin, 0.0..=72.0).text("Margin (pt)"),
                     );
                     ui.add_space(SP_16);
@@ -236,7 +238,10 @@ impl RustPdfApp {
                         };
                     }
                     ui.add_space(SP_12);
-                    ui.add(egui::Slider::new(&mut this.pdf2img_dpi, 72..=300).text("DPI"));
+                    ui_kit::slider(
+                        ui,
+                        egui::Slider::new(&mut this.pdf2img_dpi, 72..=300).text("DPI"),
+                    );
                     ui.add_space(SP_16);
                     if ui_kit::primary_button(
                         ui,

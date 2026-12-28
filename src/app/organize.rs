@@ -9,7 +9,7 @@ impl RustPdfApp {
         self.organize_redo.clear();
     }
 
-    fn organize_preview(&mut self, ui: &mut egui::Ui, width: f32, height: f32) {
+    fn organize_preview(&mut self, ui: &mut egui::Ui, width: f32) {
         let t = theme::tokens(ui.ctx());
         let count = self.organize_pages.len();
         self.preview_page_idx = self.preview_page_idx.min(count.saturating_sub(1));
@@ -28,15 +28,30 @@ impl RustPdfApp {
                 t,
             ));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui_kit::secondary_button(ui, if zoom { "Fit page" } else { "Zoom in" }, true)
-                    .clicked()
+                if ui_kit::secondary_button_with_icon(
+                    ui,
+                    Some(if zoom {
+                        UiIcon::FitPage
+                    } else {
+                        UiIcon::ZoomIn
+                    }),
+                    if zoom { "Fit page" } else { "Zoom in" },
+                    true,
+                    false,
+                )
+                .clicked()
                 {
                     zoom = !zoom;
                     ui.data_mut(|data| data.insert_temp(zoom_id, zoom));
                 }
             });
         });
-        let viewport = Vec2::new(width, (height - 112.0).max(150.0));
+        // Reserve only the actual footer and its gap after laying out the header.
+        ui.spacing_mut().item_spacing.y = SP_12;
+        let viewport = Vec2::new(
+            width,
+            (ui.available_height() - theme::CONTROL_H - SP_12).max(150.0),
+        );
         let resolution = self.current_preview_max_width() * if zoom { 2 } else { 1 };
         self.request_lazy_page(index, resolution);
         let (rect, _) = ui.allocate_exact_size(viewport, Sense::hover());
@@ -45,7 +60,12 @@ impl RustPdfApp {
         let error = self
             .lazy_errors
             .get(&(self.active_doc_request_id, index, resolution));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(8.0)), |ui| {
+        // The viewport already advanced the parent cursor. A nested scope would
+        // advance it again using the inset page bounds and erase the footer gap.
+        {
+            let mut canvas_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(SP_8)));
+            canvas_ui.set_clip_rect(ui.clip_rect().intersect(rect));
+            let ui = &mut canvas_ui;
             if let Some(err) = error {
                 ui.label(err);
             } else if let Some(tex) = self.lazy_page_tex(index, resolution) {
@@ -68,13 +88,23 @@ impl RustPdfApp {
                     ui.spinner();
                 });
             }
-        });
+        }
         ui.horizontal(|ui| {
             let ready = self.processing.is_none() && self.pending_overwrite.is_none();
-            if ui_kit::primary_button(ui, "Save", ready, false).clicked() {
+            if ui_kit::primary_button_with_icon(ui, Some(UiIcon::Save), "Save", ready, false)
+                .clicked()
+            {
                 self.trigger_active_tool_save();
             }
-            if ui_kit::secondary_button(ui, "Save as copy", ready).clicked() {
+            if ui_kit::secondary_button_with_icon(
+                ui,
+                Some(UiIcon::SaveCopy),
+                "Save as copy",
+                ready,
+                false,
+            )
+            .clicked()
+            {
                 if let Err(err) = self.validate_for_save(Tool::Organize) {
                     self.status = StatusMessage::Error(err);
                 } else {
@@ -141,7 +171,7 @@ impl RustPdfApp {
         }
 
         if self.single_pdf.is_none() {
-            let dz_h = ui.available_height().clamp(260.0, 420.0);
+            let dz_h = ui.available_height().max(260.0);
             if crate::ui_kit::drop_zone(
                 ui,
                 ui.available_width(),
@@ -234,75 +264,33 @@ impl RustPdfApp {
 
                     crate::ui_kit::toolbar(ui, |ui| {
                         let all = sel_count > 0 && sel_count == self.organize_pages.len();
-                        let compact = left_w < 690.0;
                         ui.spacing_mut().item_spacing.x = SP_4;
-                        if ui_kit::ghost_button_with_icon(
-                            ui,
-                            Some(UiIcon::Check),
-                            if all { "Deselect all" } else { "Select all" },
-                            all,
-                            !self.organize_pages.is_empty(),
-                        )
-                        .clicked()
-                        {
+                        let size = if left_w < 350.0 { 28.0 } else { 32.0 };
+                        let action = |ui: &mut egui::Ui, icon, hint, enabled, active| {
+                            ui_kit::icon_button(ui, size, active, enabled, icon == UiIcon::Trash, hint,
+                                |p, r, color| icons::paint_page_action(p, r.center(), icon, color))
+                                .clicked()
+                        };
+                        if action(ui, UiIcon::Check, if all { "Deselect all" } else { "Select all" }, true, all) {
                             if all {
                                 self.organize_selected.clear();
                             } else {
                                 self.organize_selected = (0..self.organize_pages.len()).collect();
                             }
                         }
-                        let action = |ui: &mut egui::Ui, icon, label, hint, enabled, danger| {
-                            if compact {
-                                ui_kit::icon_button(
-                                    ui,
-                                    32.0,
-                                    false,
-                                    enabled,
-                                    danger,
-                                    hint,
-                                    |p, r, c| icons::paint_ui_icon(p, r, icon, c),
-                                )
-                                .clicked()
-                            } else if danger {
-                                ui_kit::danger_button(ui, label, enabled)
-                                    .on_hover_text(hint)
-                                    .clicked()
-                            } else {
-                                ui_kit::ghost_button_with_icon(
-                                    ui,
-                                    Some(icon),
-                                    label,
-                                    false,
-                                    enabled,
-                                )
-                                .on_hover_text(hint)
-                                .clicked()
-                            }
-                        };
-                        if sel_count > 0 {
-                            if !all
-                                && action(ui, UiIcon::X, "Clear", "Clear selection", true, false)
-                            {
-                                self.organize_selected.clear();
-                            }
-                            if action(
-                                ui,
-                                UiIcon::RotateLeft,
-                                "Rotate",
-                                "Rotate selected pages left",
-                                true,
-                                false,
-                            ) {
-                                bulk_rot = Some(270);
-                            }
-                            bulk_del = action(
-                                ui,
-                                UiIcon::Trash,
-                                "Delete",
-                                "Delete selected pages",
-                                true,
-                                true,
-                            );
+                        if left_w >= 424.0 {
+                            ui.label(theme::type_caption(format!("{sel_count} selected"), t));
+                        }
+                        if action(ui, UiIcon::X, "Clear selection", sel_count > 0, false) {
+                            self.organize_selected.clear();
+                        }
+                        ui.separator();
+                        if action(ui, UiIcon::RotateLeft, "Rotate selected pages left", sel_count > 0, false) {
+                            bulk_rot = Some(270);
+                        }
+                        bulk_del = action(ui, UiIcon::Trash, "Delete selected pages", sel_count > 0, false);
+                        ui.add_enabled_ui(sel_count > 0, |ui| {
+                            ui.visuals_mut().widgets.inactive.weak_bg_fill = t.accent_soft;
                             ui.menu_button("Export", |ui| {
                                 if ui
                                     .button("Export Selected Pages as PDF")
@@ -330,12 +318,10 @@ impl RustPdfApp {
                             })
                             .response
                             .on_hover_text("Export selected pages");
-                        }
+                        });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            do_redo =
-                                action(ui, UiIcon::Redo, "Redo", "Redo (Ctrl+Y)", can_redo, false);
-                            do_undo =
-                                action(ui, UiIcon::Undo, "Undo", "Undo (Ctrl+Z)", can_undo, false);
+                            do_redo = action(ui, UiIcon::Redo, "Redo (Ctrl+Y)", can_redo, false);
+                            do_undo = action(ui, UiIcon::Undo, "Undo (Ctrl+Z)", can_undo, false);
                         });
                     });
 
@@ -428,8 +414,7 @@ impl RustPdfApp {
                                             let tex_idx =
                                                 pt.original_page.saturating_sub(1) as usize;
                                             let tex = self.lazy_page_tex(tex_idx, thumb_px);
-                                            let selected = self.organize_selected.contains(&i)
-                                                || (self.organize_selected.is_empty() && self.preview_page_idx == i);
+                                            let selected = self.organize_selected.contains(&i);
                                             let is_dragging = self.organize_drag_idx == Some(i)
                                                 || (self.organize_selected.contains(&i)
                                                     && self
@@ -441,7 +426,13 @@ impl RustPdfApp {
                                                 ("org_tile", i, pt.original_page),
                                                 tile_w,
                                                 tex,
-ui_kit::ThumbnailTile{page_num: pt.original_page,rotation_deg: pt.rotation_delta,selected,is_dragging},
+                                                ui_kit::ThumbnailTile {
+                                                    page_num: pt.original_page,
+                                                    rotation_deg: pt.rotation_delta,
+                                                    selected,
+                                                    previewed: self.preview_page_idx == i,
+                                                    is_dragging,
+                                                },
                                             );
                                             if ui.is_rect_visible(out.resp.rect) && tex.is_none() {
                                                 visible_to_request.push(tex_idx);
@@ -559,7 +550,7 @@ ui_kit::ThumbnailTile{page_num: pt.original_page,rotation_deg: pt.rotation_delta
             ui.allocate_ui_with_layout(
                 Vec2::new(right_w, body_h),
                 Layout::top_down(Align::LEFT),
-                |ui| self.organize_preview(ui, right_w, body_h),
+                |ui| self.organize_preview(ui, right_w),
             );
         });
 
