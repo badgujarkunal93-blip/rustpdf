@@ -36,10 +36,11 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: android-actions/setup-android@v3
         with:
+          cmdline-tools-version: '15859902' # 22.0
           # The default also requests the retired SDK package "tools".
           packages: platform-tools
       - name: Install Android build tools
-        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.2.13676358"
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
       - name: Build native libraries, debug APKs and run lint
         working-directory: android
         run: ./gradlew.bat --no-daemon assembleDebug assembleDebugAndroidTest lintDebug
