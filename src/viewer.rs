@@ -300,9 +300,13 @@ fn source_render_width((w, h): (f32, f32), scale: f32, ppp: f32) -> u32 {
 
 pub(crate) fn quantize_render_width(display_w: f32, pixels_per_point: f32) -> u32 {
     let raw = (display_w * pixels_per_point).round();
-    let raw = if raw.is_finite() { raw.max(1.0) } else { MIN_RENDER_WIDTH as f32 };
+    let raw = if raw.is_finite() {
+        raw.max(1.0)
+    } else {
+        MIN_RENDER_WIDTH as f32
+    };
     let raw = raw.clamp(MIN_RENDER_WIDTH as f32, MAX_RENDER_WIDTH as f32) as u32;
-    let bucket = ((raw + RENDER_WIDTH_BUCKET - 1) / RENDER_WIDTH_BUCKET) * RENDER_WIDTH_BUCKET;
+    let bucket = raw.div_ceil(RENDER_WIDTH_BUCKET) * RENDER_WIDTH_BUCKET;
     bucket.clamp(MIN_RENDER_WIDTH, MAX_RENDER_WIDTH)
 }
 
@@ -315,6 +319,12 @@ fn rotated_dims(size: (f32, f32), rotation: u16) -> (f32, f32) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TocPages {
+    current_page: usize,
+    total_pages: usize,
+}
+
 impl ViewerState {
     #[cfg(test)]
     pub(crate) fn set_layout_fixture(&mut self, path: PathBuf, pages: usize) {
@@ -322,7 +332,6 @@ impl ViewerState {
         self.page_sizes = vec![(595.0, 842.0); pages];
         self.total_pages = pages;
     }
-
 
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen
@@ -522,7 +531,10 @@ impl ViewerState {
                                 &rp.rgba,
                             );
                             let tex = ctx.load_texture(
-                                format!("viewer_thumb_{}_{}_{}", key.generation, key.page, key.rotation),
+                                format!(
+                                    "viewer_thumb_{}_{}_{}",
+                                    key.generation, key.page, key.rotation
+                                ),
                                 img,
                                 egui::TextureOptions::LINEAR,
                             );
@@ -798,7 +810,12 @@ impl ViewerState {
                         CornerRadius::same(theme::RADIUS_CONTROL + 2),
                         t.error_bg,
                     );
-                    icons::paint_ui_icon(ui.painter(), ir.shrink(11.0), UiIcon::AlertTriangle, t.error);
+                    icons::paint_ui_icon(
+                        ui.painter(),
+                        ir.shrink(11.0),
+                        UiIcon::AlertTriangle,
+                        t.error,
+                    );
                     ui.add_space(SP_12);
                     ui.label(theme::type_section_title("Couldn't open this PDF", t));
                     ui.add_space(SP_4);
@@ -839,7 +856,10 @@ impl ViewerState {
                     ui.add_space(SP_12);
                     ui.label(theme::type_card_title(format!("Opening {fname}..."), t));
                     ui.add_space(SP_4);
-                    ui.label(theme::type_caption("Reading document structure locally.", t));
+                    ui.label(theme::type_caption(
+                        "Reading document structure locally.",
+                        t,
+                    ));
                 });
             });
     }
@@ -884,40 +904,79 @@ impl ViewerState {
 
                     ui.separator();
 
-                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom out (-)", |p, r, c| {
-                        icons::paint_ui_icon(p, r, UiIcon::ZoomOut, c);
-                    })
+                    if ui_kit::icon_button(
+                        ui,
+                        30.0,
+                        false,
+                        true,
+                        false,
+                        "Zoom out (-)",
+                        |p, r, c| {
+                            icons::paint_ui_icon(p, r, UiIcon::ZoomOut, c);
+                        },
+                    )
                     .clicked()
                     {
                         self.zoom_by(1.0 / ZOOM_STEP);
                     }
-                    ui.add(egui::Label::new(theme::type_caption(format!("{:.0}%", scale_pct), t)).extend());
-                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Zoom in (+)", |p, r, c| {
-                        icons::paint_ui_icon(p, r, UiIcon::ZoomIn, c);
-                    })
+                    ui.add(
+                        egui::Label::new(theme::type_caption(format!("{:.0}%", scale_pct), t))
+                            .extend(),
+                    );
+                    if ui_kit::icon_button(
+                        ui,
+                        30.0,
+                        false,
+                        true,
+                        false,
+                        "Zoom in (+)",
+                        |p, r, c| {
+                            icons::paint_ui_icon(p, r, UiIcon::ZoomIn, c);
+                        },
+                    )
                     .clicked()
                     {
                         self.zoom_by(ZOOM_STEP);
                     }
-                    if ui_kit::ghost_button(ui, "Fit width", zoom_mode == ZoomMode::FitWidth, true).clicked() {
+                    if ui_kit::ghost_button(ui, "Fit width", zoom_mode == ZoomMode::FitWidth, true)
+                        .clicked()
+                    {
                         self.zoom_mode = ZoomMode::FitWidth;
                     }
-                    if ui_kit::ghost_button(ui, "Fit page", zoom_mode == ZoomMode::FitPage, true).clicked() {
+                    if ui_kit::ghost_button(ui, "Fit page", zoom_mode == ZoomMode::FitPage, true)
+                        .clicked()
+                    {
                         self.zoom_mode = ZoomMode::FitPage;
                     }
 
                     ui.separator();
 
-                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view left", |p, r, c| {
-                        icons::paint_ui_icon(p, r, UiIcon::RotateLeft, c);
-                    })
+                    if ui_kit::icon_button(
+                        ui,
+                        30.0,
+                        false,
+                        true,
+                        false,
+                        "Rotate view left",
+                        |p, r, c| {
+                            icons::paint_ui_icon(p, r, UiIcon::RotateLeft, c);
+                        },
+                    )
                     .clicked()
                     {
                         self.rotate_by(-90);
                     }
-                    if ui_kit::icon_button(ui, 30.0, false, true, false, "Rotate view right", |p, r, c| {
-                        icons::paint_ui_icon(p, r, UiIcon::RotateRight, c);
-                    })
+                    if ui_kit::icon_button(
+                        ui,
+                        30.0,
+                        false,
+                        true,
+                        false,
+                        "Rotate view right",
+                        |p, r, c| {
+                            icons::paint_ui_icon(p, r, UiIcon::RotateRight, c);
+                        },
+                    )
                     .clicked()
                     {
                         self.rotate_by(90);
@@ -931,7 +990,11 @@ impl ViewerState {
                     {
                         self.sidebar_open = !self.sidebar_open;
                     }
-                    let fullscreen_label = if self.fullscreen { "Exit full screen" } else { "Full screen" };
+                    let fullscreen_label = if self.fullscreen {
+                        "Exit full screen"
+                    } else {
+                        "Full screen"
+                    };
                     if ui_kit::ghost_button(ui, fullscreen_label, false, true)
                         .on_hover_text("F11: toggle full screen")
                         .clicked()
@@ -941,10 +1004,18 @@ impl ViewerState {
                     if ui.available_width() > 90.0 {
                         if let Some(name) = self.path().and_then(|p| p.file_name()) {
                             let name = name.to_string_lossy();
-                            let shown = ui_kit::ellipsize_px(ui, &name, &theme::font_caption(), ui.available_width() - SP_8);
-                            ui.label(theme::type_caption(shown, t)).on_hover_text(format!(
-                                "{} · {}", name, crate::pdf_engine::format_bytes(self.file_size)
-                            ));
+                            let shown = ui_kit::ellipsize_px(
+                                ui,
+                                &name,
+                                &theme::font_caption(),
+                                ui.available_width() - SP_8,
+                            );
+                            ui.add(egui::Label::new(theme::type_caption(shown, t)).extend())
+                                .on_hover_text(format!(
+                                    "{} · {}",
+                                    name,
+                                    crate::pdf_engine::format_bytes(self.file_size)
+                                ));
                         }
                     }
                 });
@@ -954,15 +1025,17 @@ impl ViewerState {
     fn render_toc_tree(
         ui: &mut egui::Ui,
         bookmarks: &[Bookmark],
-        current_page: usize,
-        total_pages: usize,
+        pages: TocPages,
         t: &theme::Tokens,
-        depth: usize,
         parent_path: &[usize],
         expanded: &mut HashSet<Vec<usize>>,
         clicked_page: &mut Option<u32>,
     ) {
-        let indent = (depth as f32) * 14.0;
+        let TocPages {
+            current_page,
+            total_pages,
+        } = pages;
+        let indent = (parent_path.len() as f32) * 14.0;
         let row_w = ui.available_width();
         for (idx, bm) in bookmarks.iter().enumerate() {
             let mut full_path = parent_path.to_vec();
@@ -977,10 +1050,18 @@ impl ViewerState {
                     ui.add_space(indent);
                 }
                 if has_children {
-                    let icon = if is_expanded { UiIcon::ChevronDown } else { UiIcon::ChevronRight };
+                    let icon = if is_expanded {
+                        UiIcon::ChevronDown
+                    } else {
+                        UiIcon::ChevronRight
+                    };
                     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
                     if ui.clip_rect().intersects(rect) {
-                        let color = if resp.hovered() { t.accent } else { t.text_secondary };
+                        let color = if resp.hovered() {
+                            t.accent
+                        } else {
+                            t.text_secondary
+                        };
                         icons::paint_ui_icon(ui.painter(), rect.shrink(4.0), icon, color);
                     }
                     if resp.clicked() {
@@ -993,10 +1074,8 @@ impl ViewerState {
                 } else {
                     ui.add_space(18.0);
                 }
-                let (rect, resp) = ui.allocate_exact_size(
-                    Vec2::new(row_w - indent - 24.0, 28.0),
-                    Sense::click(),
-                );
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(row_w - indent - 24.0, 28.0), Sense::click());
                 if ui.clip_rect().expand(80.0).intersects(rect) {
                     let fill = if is_current {
                         t.accent_soft
@@ -1022,13 +1101,13 @@ impl ViewerState {
                     let right = card.right() - 8.0;
                     let page_w = 24.0;
                     let title_w = (right - left - page_w - 6.0).max(24.0);
-                    let shown = ui_kit::ellipsize_px(
-                        ui,
-                        &bm.title,
-                        &theme::font_caption(),
-                        title_w,
-                    );
-                    let fg = if is_current { t.text_primary } else { t.text_secondary };
+                    let shown =
+                        ui_kit::ellipsize_px(ui, &bm.title, &theme::font_caption(), title_w);
+                    let fg = if is_current {
+                        t.text_primary
+                    } else {
+                        t.text_secondary
+                    };
                     ui.painter().text(
                         Pos2::new(left, card.center().y),
                         egui::Align2::LEFT_CENTER,
@@ -1044,7 +1123,10 @@ impl ViewerState {
                         if is_current { t.accent } else { t.text_muted },
                     );
                 }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
                     *clicked_page = Some(bm.page);
                 }
             });
@@ -1054,10 +1136,8 @@ impl ViewerState {
                 Self::render_toc_tree(
                     ui,
                     &bm.children,
-                    current_page,
-                    total_pages,
+                    pages,
                     t,
-                    depth + 1,
                     &full_path,
                     expanded,
                     clicked_page,
@@ -1121,10 +1201,7 @@ impl ViewerState {
                     match self.sidebar_tab {
                         SidebarTab::Toc => {
                             if bookmarks.is_empty() {
-                                ui.label(theme::type_muted(
-                                    "No table of contents in this PDF.",
-                                    t,
-                                ));
+                                ui.label(theme::type_muted("No table of contents in this PDF.", t));
                             } else {
                                 egui::ScrollArea::vertical()
                                     .id_salt(("viewer_toc_scroll", generation))
@@ -1139,10 +1216,11 @@ impl ViewerState {
                                         Self::render_toc_tree(
                                             ui,
                                             &bookmarks,
-                                            self.current_page,
-                                            self.total_pages,
+                                            TocPages {
+                                                current_page: self.current_page,
+                                                total_pages: self.total_pages,
+                                            },
                                             &t,
-                                            0,
                                             &[],
                                             &mut self.sidebar_toc_expanded,
                                             &mut clicked_page,
@@ -1192,11 +1270,18 @@ impl ViewerState {
                                                 StrokeKind::Middle,
                                             );
                                             ui.painter().text(
-                                                Pos2::new(card_rect.center().x, card_rect.top() + 13.0),
+                                                Pos2::new(
+                                                    card_rect.center().x,
+                                                    card_rect.top() + 13.0,
+                                                ),
                                                 egui::Align2::CENTER_CENTER,
                                                 format!("{}", page + 1),
                                                 theme::font_micro(),
-                                                if is_current { t.accent } else { t.text_secondary },
+                                                if is_current {
+                                                    t.accent
+                                                } else {
+                                                    t.text_secondary
+                                                },
                                             );
                                             let (bw, bh) = rotated_dims(size, rotation);
                                             let aspect = if bw > 0.0 { bh / bw } else { 1.414 };
@@ -1294,7 +1379,10 @@ impl ViewerState {
             .id_salt(("viewer_pages_scroll", generation))
             .max_height(height)
             .auto_shrink([false, false])
-            .drag_to_scroll(false)
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: false,
+                ..Default::default()
+            })
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
                 ui.set_width(content_w);
@@ -1303,12 +1391,13 @@ impl ViewerState {
                     let page_w = (bw * scale).max(32.0);
                     let page_h = (bh * scale).max(32.0);
                     let slot_h = label_h + page_h + gap;
-                    let (slot_rect, _resp) = ui.allocate_exact_size(
-                        Vec2::new(content_w, slot_h),
-                        Sense::hover(),
-                    );
+                    let (slot_rect, _resp) =
+                        ui.allocate_exact_size(Vec2::new(content_w, slot_h), Sense::hover());
                     let page_rect = Rect::from_min_size(
-                        Pos2::new(slot_rect.center().x - page_w * 0.5, slot_rect.top() + label_h),
+                        Pos2::new(
+                            slot_rect.center().x - page_w * 0.5,
+                            slot_rect.top() + label_h,
+                        ),
                         Vec2::new(page_w, page_h),
                     );
 
@@ -1426,10 +1515,18 @@ impl ViewerState {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, allow_shortcuts: bool, navigation: impl FnOnce(&mut egui::Ui)) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        allow_shortcuts: bool,
+        navigation: impl FnOnce(&mut egui::Ui),
+    ) {
         self.poll(ui.ctx());
         self.handle_shortcuts(ui.ctx(), allow_shortcuts);
-        let ready = self.path.is_some() && !self.loading && !self.page_sizes.is_empty() && self.error.is_none();
+        let ready = self.path.is_some()
+            && !self.loading
+            && !self.page_sizes.is_empty()
+            && self.error.is_none();
         if ready {
             self.toolbar_ui(ui, navigation);
         } else {
@@ -1515,9 +1612,11 @@ mod tests {
 
     #[test]
     fn bookmarks_are_stored_and_jump_clamps_to_document_pages() {
-        let mut state = ViewerState::default();
-        state.page_sizes = vec![(595.0, 842.0); 3];
-        state.total_pages = 3;
+        let mut state = ViewerState {
+            page_sizes: vec![(595.0, 842.0); 3],
+            total_pages: 3,
+            ..Default::default()
+        };
         let bookmarks = vec![
             Bookmark::new("Cover".to_string(), 1),
             Bookmark::new("Chapter 1".to_string(), 2),
@@ -1536,10 +1635,12 @@ mod tests {
 
     #[test]
     fn clear_resets_active_document_and_bookmarks() {
-        let mut state = ViewerState::default();
-        state.path = Some(PathBuf::from("sample.pdf"));
-        state.page_sizes = vec![(595.0, 842.0)];
-        state.total_pages = 1;
+        let mut state = ViewerState {
+            path: Some(PathBuf::from("sample.pdf")),
+            page_sizes: vec![(595.0, 842.0)],
+            total_pages: 1,
+            ..Default::default()
+        };
         state.set_bookmarks(vec![Bookmark::new("Intro".to_string(), 1)]);
         state.clear();
         assert!(state.path().is_none());
@@ -1575,9 +1676,11 @@ mod tests {
 
     #[test]
     fn fit_modes_and_custom_zoom_scale_consistently() {
-        let mut state = ViewerState::default();
-        state.page_sizes = vec![(600.0, 800.0), (600.0, 400.0)];
-        state.zoom_mode = ZoomMode::FitWidth;
+        let mut state = ViewerState {
+            page_sizes: vec![(600.0, 800.0), (600.0, 400.0)],
+            zoom_mode: ZoomMode::FitWidth,
+            ..Default::default()
+        };
         assert!((state.compute_scale(300.0, 1000.0) - 0.5).abs() < 0.001);
         state.zoom_mode = ZoomMode::FitPage;
         // Tallest page is 800 DIPs; available height 500 bounds fit-page.

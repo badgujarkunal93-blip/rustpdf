@@ -24,7 +24,7 @@ public class ReaderTest {
             props[i].id=i;
             props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
             coords[i]=new MotionEvent.PointerCoords();
-            coords[i].x=360+(i==0?-1:1)*span/2;
+            coords[i].x=(reader instanceof PageView?reader.getWidth()/2f:360)+(i==0?-1:1)*span/2;
             coords[i].y=350;
             coords[i].pressure=1;
         }
@@ -34,8 +34,10 @@ public class ReaderTest {
         event.recycle();
     }
 
-    private static void draw(PageView page) {
-        page.measure(View.MeasureSpec.makeMeasureSpec(720,View.MeasureSpec.EXACTLY),
+    private static void draw(PageView page) { draw(page,720); }
+
+    private static void draw(PageView page,int width) {
+        page.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(1000,View.MeasureSpec.EXACTLY));
         page.layout(0,0,720,1000);
     }
@@ -46,19 +48,28 @@ public class ReaderTest {
             try {
                 Bitmap stub=Bitmap.createBitmap(50,72,Bitmap.Config.ARGB_8888);
                 PageView reader=new PageView(context,previews,new File(context.getCacheDir(),"fixture.pdf"),120,stub,i->{});
-                draw(reader);
+                // Begin above Android's device-specific two-finger threshold.
+                ViewConfiguration config=ViewConfiguration.get(context);
+                int minimum=android.os.Build.VERSION.SDK_INT>=29?
+                        config.getScaledMinimumScalingSpan():
+                        Math.round(210*context.getResources().getDisplayMetrics().density);
+                int start=Math.max(180,minimum+2*config.getScaledTouchSlop());
+                int width=Math.max(720,3*start);
+                draw(reader,width);
                 int initial=reader.getChildAt(0).getHeight();
                 long t=SystemClock.uptimeMillis();
-                fingers(reader,t,0,0,0);
-                fingers(reader,t,20,MotionEvent.ACTION_POINTER_DOWN|256,180);
+                fingers(reader,t,0,MotionEvent.ACTION_DOWN,0);
+                fingers(reader,t,20,MotionEvent.ACTION_POINTER_DOWN|256,start);
                 for(int step=1;step<=8;step++) {
-                    fingers(reader,t,20+step*20,MotionEvent.ACTION_MOVE,180+step*50);
-                    draw(reader);
+                    fingers(reader,t,20+step*20,MotionEvent.ACTION_MOVE,start*(1+step/5f));
+                    draw(reader,width);
                 }
-                fingers(reader,t,200,MotionEvent.ACTION_POINTER_UP|256,580);
+                fingers(reader,t,200,MotionEvent.ACTION_POINTER_UP|256,start*2.6f);
                 fingers(reader,t,210,MotionEvent.ACTION_UP,0);
-                draw(reader);
-                assertTrue("Pinch should enlarge the page",reader.getChildAt(0).getHeight()>initial*1.4f);
+                draw(reader,width);
+                int enlarged=reader.getChildAt(0).getHeight();
+                assertTrue("Pinch should enlarge the page: "+initial+" -> "+enlarged+
+                        ", minSpan="+minimum,enlarged>initial*1.4f);
                 assertTrue(reader.getChildCount()<6);
             } finally {previews.clear();}
         });

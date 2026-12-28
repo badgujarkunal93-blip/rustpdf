@@ -4,14 +4,33 @@ use semver::Version;
 use std::{fs, sync::mpsc, time::Duration};
 
 const REPO: &str = "https://github.com/badgujarkunal93-blip/rustpdf";
+// Older caches may contain an Android-only release with a shared v-prefixed tag.
+const UPDATE_CACHE: &str = "latest-windows-version";
+
+fn windows_release(release: &serde_json::Value) -> Option<Version> {
+    let tag = release["tag_name"].as_str()?.strip_prefix('v')?;
+    let version = Version::parse(tag).ok()?;
+    if !version.pre.is_empty() {
+        return None;
+    }
+    let setup = format!("RustPDF-{tag}-Setup-x64.exe");
+    let standalone = format!("RustPDF-{tag}-Standalone-x64.exe");
+    let ready = release["assets"].as_array()?.iter().any(|asset| {
+        asset["state"] == "uploaded"
+            && asset["size"].as_u64().is_some_and(|size| size > 0)
+            && asset["name"].as_str().is_some_and(|name| {
+                name == setup || name == standalone || name == "RustPDF-windows-x64-portable.zip"
+            })
+    });
+    ready.then_some(version)
+}
 
 fn latest(data: &str) -> Option<Version> {
     let releases: Vec<serde_json::Value> = serde_json::from_str(data).ok()?;
     releases
         .iter()
         .filter(|r| r["draft"] == false && r["prerelease"] == false)
-        .filter_map(|r| Version::parse(r["tag_name"].as_str()?.strip_prefix('v')?).ok())
-        .filter(|v| v.pre.is_empty())
+        .filter_map(windows_release)
         .max()
 }
 
@@ -97,23 +116,25 @@ impl Notices {
     pub fn show(&mut self, ctx: &egui::Context) {
         if self.enabled && !self.started && !cfg!(test) {
             self.started = true;
-            let cache = app_data_dir().join("latest-version");
-            if fs::metadata(&cache)
-                .and_then(|m| m.modified())
+            let cache = app_data_dir().join(UPDATE_CACHE);
+            let cached = fs::metadata(&cache)
                 .ok()
+                .filter(|m| m.len() <= 256)
+                .and_then(|m| m.modified().ok())
                 .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age < Duration::from_secs(86400))
-            {
-                if let Ok(v) = fs::read_to_string(cache).unwrap_or_default().parse() {
-                    self.offer(v);
-                }
+                .filter(|age| *age < Duration::from_secs(86400))
+                .and_then(|_| fs::read_to_string(cache).ok())
+                .and_then(|s| Version::parse(&s).ok())
+                .filter(|v| v.pre.is_empty());
+            if let Some(v) = cached {
+                self.offer(v);
             } else {
                 let (tx, rx) = mpsc::channel();
                 self.pending = Some(rx);
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     if let Some(v) = fetch() {
-                        save("latest-version", &v.to_string());
+                        save(UPDATE_CACHE, &v.to_string());
                         let _ = tx.send(v);
                         ctx.request_repaint();
                     }
@@ -212,8 +233,33 @@ fn star_reminder_persistence() {
 #[test]
 fn selects_stable_desktop_release() {
     let data = r#"[{"tag_name":"android-v5.0.0","draft":false,"prerelease":false},
-    {"tag_name":"v1.0.0","draft":false,"prerelease":true},
-    {"tag_name":"v0.10.0","draft":false,"prerelease":false},
-    {"tag_name":"v0.9.0","draft":false,"prerelease":false}]"#;
+    {"tag_name":"v5.0.0","draft":false,"prerelease":false,
+     "assets":[{"name":"RustPDF-5.0.0-universal.apk","state":"uploaded","size":100}]},
+    {"tag_name":"v1.0.0","draft":false,"prerelease":true,
+     "assets":[{"name":"RustPDF-windows-x64-portable.zip","state":"uploaded","size":100}]},
+    {"tag_name":"v0.10.0","draft":false,"prerelease":false,
+     "assets":[{"name":"RustPDF-0.10.0-Setup-x64.exe","state":"uploaded","size":100}]},
+    {"tag_name":"v0.9.0","draft":false,"prerelease":false,
+     "assets":[{"name":"RustPDF-0.9.0-Standalone-x64.exe","state":"uploaded","size":100}]}]"#;
     assert_eq!(latest(data), Some(Version::new(0, 10, 0)));
+}
+
+#[test]
+fn windows_updates_require_a_completed_matching_package() {
+    let mut releases = serde_json::json!([{
+        "tag_name":"v1.2.3", "draft":false, "prerelease":false,
+        "assets":[{"name":"RustPDF-windows-x64-portable.zip","size":1,"state":"uploaded"}]
+    }]);
+    for (name, size, state, valid) in [
+        ("RustPDF-windows-x64-portable.zip", 1, "uploaded", true),
+        ("RustPDF-1.2.3-Standalone-x64.exe", 1, "uploaded", true),
+        ("RustPDF-1.2.2-Setup-x64.exe", 1, "uploaded", false),
+        ("RustPDF-1.2.3-Setup-x64.exe", 0, "uploaded", false),
+        ("RustPDF-1.2.3-Setup-x64.exe", 1, "starter", false),
+    ] {
+        releases[0]["assets"][0] = serde_json::json!({"name":name,"size":size,"state":state});
+        assert_eq!(latest(&releases.to_string()).is_some(), valid, "{name}");
+    }
+    releases[0]["assets"] = serde_json::Value::Null;
+    assert_eq!(latest(&releases.to_string()), None);
 }

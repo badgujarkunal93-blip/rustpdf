@@ -1,0 +1,10 @@
+[package]
+name = "paste"
+version = "1.0.15+pastey"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "RustPDF compatibility exports for consumers of paste 1.x"
+
+[dependencies]
+pastey = "0.2.4"

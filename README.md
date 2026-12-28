@@ -130,6 +130,38 @@ For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and 
 
 **Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. Install Poppler's `pdftoppm` for offline previews, the PDF viewer and PNG/JPEG export and the X11 keyboard library for desktop startup. On Ubuntu or Debian, run `sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1`. Windows uses its built-in renderer and needs no additional packages.
 
+## Desktop safety and release checks (development branch)
+
+Redaction creates an image-only copy of every page. It discards searchable text, forms, links, document metadata and digital signatures. The original remains sensitive. Keep it separate and inspect every exported page before sharing. The desktop exporter limits the long edge to roughly 3,000 pixels and rejects more than 256 MiB of compressed page images.
+
+Run the following checks from the repository root before packaging.
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo audit --file Cargo.lock
+cargo audit --file android/native/Cargo.lock
+```
+
+The last two commands require cargo-audit. To stress test repeated redaction and concurrent text exports with cancellation and retry, set `RUSTPDF_STRESS_ROUNDS` to a value between 1 and 1000 and run `cargo test --locked repeated_document_operations -- --nocapture`. The tests verify each output and check that the sources remain unchanged. The redaction test reports median and 95th percentile times. Run `cargo test --locked tests::regression` for the multi-tool workflow and rendered color, rotation and masking checks.
+
+Run `cargo audit --file Cargo.lock` before release. The desktop lockfile uses zbus 5.19.1 with the [upstream header parsing fix](https://github.com/z-galaxy/zbus/pull/2267). Track [RustSec's version correction](https://github.com/RustSec/advisory-db/pull/3841) and keep the audit enabled.
+
+- `compat/paste` forwards the macro names required by `rav1e` and `metal` to `pastey`. Run `cargo test --locked --test avif` after changing the encoder or removing the adapter.
+- `ttf-parser` is used by `ab_glyph` through `owned_ttf_parser` for text rendering. Track the [Skrifa migration](https://github.com/alexheretic/ab-glyph/pull/122).
+- `zbus_names`, `zvariant` and `zvariant_derive` are part of the zbus 5 stack used for Linux accessibility and desktop portals. Check AccessKit, AT-SPI and portal support together before moving to zbus 6.
+
+The normal test suite checks AccessKit button labels and the upstream D-Bus XML parser. Run `cargo test --locked --test accessibility_xml` to check XML separately. The previous local XML patch is no longer required.
+
+Two optional tests use local samples outside the repository. To include them, put `UHV-II_Lab_Test_Reports.pdf` and `Screenshot (652).png` through `Screenshot (662).png` in the repository's parent directory and run `cargo test --locked -- --include-ignored`. Never upload private samples as CI artifacts.
+
+On Windows, run `./gradlew.bat assembleDebug assembleDebugAndroidTest lintDebug connectedDebugAndroidTest` from `android` with a test emulator attached. See [Android build requirements](android/README.md).
+
+### Signing a Windows release
+
+CI creates unsigned draft packages. For signed Windows packages, run `./installer/sign-release.ps1 -Thumbprint <certificate-thumbprint> -TimestampServer <HTTPS-RFC3161-URL>` on a trusted workstation with Inno Setup 6, the Windows SDK's SignTool on PATH, and a valid code-signing certificate and private key in the current user's certificate store. The script stages the signed app, checks the signatures and timestamps, and writes checksums under `dist/signed-<version>`. Only use artifacts from a successful run. Replace the unsigned Windows draft assets and regenerate the combined checksum list before publishing. Test a clean install, an upgrade from the previous released version, and uninstall on a disposable Windows machine.
+
 ## Contributing
 
 Bug reports, documentation fixes and focused pull requests are welcome. Include steps to reproduce issues and run `cargo test --locked` before submitting changes.

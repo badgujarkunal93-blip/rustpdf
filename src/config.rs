@@ -472,23 +472,16 @@ impl AppConfig {
         }
     }
 
-    pub fn save(&self) {
+    pub fn save(&self) -> anyhow::Result<()> {
         #[cfg(test)]
         if std::env::var_os("RUSTPDF_CONFIG_DIR").is_none() {
-            return;
+            return Ok(());
         }
-        let dir = app_data_dir();
-        if fs::create_dir_all(&dir).is_err() {
-            return;
-        }
-        let target = dir.join("config.json");
-        let tmp = dir.join("config.json.tmp");
-        if fs::write(&tmp, self.to_json().as_bytes()).is_ok() {
-            let _ = fs::rename(&tmp, &target).or_else(|_| {
-                let _ = fs::remove_file(&target);
-                fs::rename(&tmp, &target)
-            });
-        }
+        self.save_to(&config_path())
+    }
+
+    fn save_to(&self, target: &std::path::Path) -> anyhow::Result<()> {
+        crate::pdf_engine::write_bytes_atomic(target, self.to_json().as_bytes(), None)
     }
 }
 
@@ -544,5 +537,48 @@ pub fn friendly_error_message(raw: &str) -> String {
         )
     } else {
         raw.to_string()
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::tests::TempDirGuard;
+
+    #[test]
+    fn settings_save_ignores_unrelated_temp_file_and_replaces_atomically() {
+        let dir = TempDirGuard::new("settings_atomic");
+        let path = dir.join("config.json");
+        let unrelated = dir.join("config.json.tmp");
+        fs::write(&unrelated, b"other writer").unwrap();
+        let mut config = AppConfig::default();
+        config.save_to(&path).unwrap();
+        config.window_width += 50.;
+        config.save_to(&path).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), config.to_json());
+        assert_eq!(fs::read(unrelated).unwrap(), b"other writer");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_settings_survive_failed_replacement_and_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDirGuard::new("settings_locked");
+        let path = dir.join("config.json");
+        let mut config = AppConfig::default();
+        config.save_to(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        config.window_width += 80.;
+        assert!(config.save_to(&path).is_err());
+        drop(lock);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        config.save_to(&path).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), config.to_json());
     }
 }

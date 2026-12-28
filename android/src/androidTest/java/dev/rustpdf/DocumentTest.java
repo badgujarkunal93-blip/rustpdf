@@ -9,6 +9,8 @@ import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.zip.ZipFile;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
@@ -50,6 +52,23 @@ public class DocumentTest {
     }
 
     @After public void clean() { if (dir!=null) Engine.clear(dir); }
+
+    private void checkProtectedPreviewRecovery(File locked) throws Exception {
+        var instrumentation=InstrumentationRegistry.getInstrumentation();
+        Previews previews=new Previews(instrumentation.getTargetContext());
+        try {
+            CompletableFuture<String> rejected=new CompletableFuture<>();
+            instrumentation.runOnMainSync(()->previews.load(this,locked,0,240,
+                    (bitmap,pages,error)->rejected.complete(bitmap==null?error:"unexpected preview")));
+            assertEquals(Previews.PROTECTED,rejected.get(60,TimeUnit.SECONDS));
+            CompletableFuture<String> opened=new CompletableFuture<>();
+            instrumentation.runOnMainSync(()->previews.load(this,input,0,240,
+                    (bitmap,pages,error)->opened.complete(bitmap!=null && pages==3?"opened":error)));
+            assertEquals("opened",opened.get(60,TimeUnit.SECONDS));
+        } finally {
+            instrumentation.runOnMainSync(previews::clear);
+        }
+    }
 
     @Test public void export() throws Exception {
         String pdf=input.getPath(), png=image.getPath();
@@ -110,8 +129,7 @@ public class DocumentTest {
             assertEquals(Color.RED,b.getPixel(b.getWidth()/2,b.getHeight()/2));
             b.recycle();
         } else if (tool==Tool.PROTECT) {
-            try (Document ignored=new Document(out)) { fail("Expected encrypted PDF"); }
-            catch (SecurityException | IOException expected) {}
+            checkProtectedPreviewRecovery(out);
         } else if (tool.extension().equals("zip")) {
             try (ZipFile zip=new ZipFile(out)) {
                 if (tool==Tool.EMBEDDED) assertTrue(zip.size()>0);

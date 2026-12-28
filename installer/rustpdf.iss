@@ -1,15 +1,21 @@
 ; Inno Setup Script for RustPDF — Offline PDF Studio
 #define MyAppName "RustPDF"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.3.2"
 #endif
 #define MyAppPublisher "RustPDF Open Source"
 #define MyAppExeName "rustpdf.exe"
+
+#ifndef MyAppSource
+  #define MyAppSource "..\target\release\rustpdf.exe"
+#endif
 
 [Setup]
 AppId={{8F9B3C4E-6D2A-4A1E-B7F5-9C3D2E1A0B4F}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
@@ -30,7 +36,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "pdfassoc"; Description: "Add 'Open with RustPDF' for .pdf files"; GroupDescription: "File associations:"
 
 [Files]
-Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyAppSource}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\rustpdf.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 

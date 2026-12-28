@@ -2,7 +2,7 @@ name: CI & Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'rollout/windows-android-*']
     tags: ["v*"]
   pull_request:
     branches: [main]
@@ -12,7 +12,76 @@ permissions:
   contents: read
 
 jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        lockfile: [Cargo.lock, android/native/Cargo.lock]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
+      - run: cargo audit --file "${{ matrix.lockfile }}"
+
+  android:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Install Android build tools
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;28.2.13676358"
+      - name: Build native libraries, debug APKs and run lint
+        working-directory: android
+        run: ./gradlew.bat --no-daemon assembleDebug assembleDebugAndroidTest lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-tests
+          path: android/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  android-device:
+    needs: android
+    runs-on: ubuntu-24.04
+    name: Android API ${{ matrix.api }} / ${{ matrix.profile }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 26, target: default, profile: pixel_2 }
+          - { api: 35, target: google_apis, profile: pixel_6 }
+          - { api: 35, target: google_apis, profile: pixel_tablet }
+          - { api: 36, target: default, profile: pixel_6 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-tests
+      - name: Allow emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          arch: x86_64
+          disable-animations: true
+          script: |
+            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "${{ matrix.api }}"
+            adb shell wm size
+            adb install -t debug/*.apk
+            adb install -t androidTest/debug/*.apk
+            adb shell am instrument -w dev.rustpdf.debug.test/androidx.test.runner.AndroidJUnitRunner | tee results.txt
+            grep -Eq '^OK [(][1-9][0-9]* tests?[)]' results.txt
+
   linux:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/rollout/windows-android-')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +90,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install PDF renderer and desktop runtime
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1 xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1 xvfb xauth openbox xdotool
 
-      - name: Run tests
+      - name: Check formatting and lint
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests including accessibility XML compatibility
         run: cargo test --locked
 
       - name: Check all targets (including tests)
@@ -32,12 +107,11 @@ jobs:
       - name: Build and smoke-test Linux release
         run: |
           cargo build --release --locked
-          status=0
-          timeout 8s xvfb-run -a target/release/rustpdf || status=$?
-          test "$status" = 124
           mkdir -p dist/linux
           cp target/release/rustpdf README.md LICENSE assets/lucide-LICENSE.txt dist/linux/
+          cp tests/zbus_xml-LICENSE-MIT dist/linux/
           tar -czf dist/RustPDF-linux-x64.tar.gz -C dist/linux .
+          xvfb-run -a -s "-screen 0 1600x1000x24" python3 installer/test_linux_archive.py dist/RustPDF-linux-x64.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
@@ -56,8 +130,17 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Stress test redaction and concurrent exports on release tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RUSTPDF_STRESS_ROUNDS: '20'
+        run: cargo test --locked repeated_document_operations -- --nocapture
+
       - name: Build release binary
         run: cargo build --release --locked
+
+      - name: Check Windows lint
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Package portable app
         shell: pwsh
@@ -85,15 +168,36 @@ jobs:
           & $iscc "/DMyAppVersion=$version" installer/rustpdf.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Verify Windows package versions and portable contents
+        shell: pwsh
+        run: ./installer/verify-windows.ps1 -Directory dist -Version $env:APP_VERSION -Ref $env:GITHUB_REF
+
+      - name: Smoke-test installation, reinstall and removal on disposable runner
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP RustPDF-install
+          $installer = "dist/RustPDF-$env:APP_VERSION-Setup-x64.exe"
+          $exe = Join-Path $destination rustpdf.exe
+          foreach ($pass in 1,2) {
+            $result = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /TASKS= /DIR=`"$destination`"" -Wait -PassThru -WindowStyle Hidden
+            if ($result.ExitCode -ne 0) { throw "Installer failed on pass $pass" }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash target/release/rustpdf.exe).Hash) { throw 'Unexpected installed binary' }
+          }
+          $result = Start-Process -FilePath (Join-Path $destination unins000.exe) -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: dist/
+          path: |
+            dist/RustPDF-*-Setup-x64.exe
+            dist/RustPDF-*-Standalone-x64.exe
+            dist/RustPDF-windows-x64-portable.zip
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux]
+    needs: [windows, linux, dependencies, android-device]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -102,6 +206,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: "*-x64"
           merge-multiple: true
       - name: Verify packages and create draft release
         env:

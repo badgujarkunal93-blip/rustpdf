@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 use crate::icons::{self, IconKind, UiIcon};
 use crate::theme::{
-    self, CONTROL_H, ICON_MD, ICON_SM, INPUT_PAD_X, RADIUS_CARD, RADIUS_CONTROL, SP_12,
-    SP_16, SP_20, SP_24, SP_32, SP_4, SP_8,
+    self, CONTROL_H, ICON_MD, ICON_SM, INPUT_PAD_X, RADIUS_CARD, RADIUS_CONTROL, SP_12, SP_16,
+    SP_20, SP_24, SP_32, SP_4, SP_8,
 };
 use egui::{
     Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Painter, Pos2,
@@ -114,6 +114,16 @@ fn draw_dashed_rect(painter: &Painter, rect: Rect, dash: f32, gap: f32, stroke: 
 //    All 36px height, 6px radius, hover/pressed/disabled/focus states
 // =============================================================================
 
+fn button_info(response: &Response, label: &str, enabled: bool) {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            enabled && response.enabled(),
+            label,
+        )
+    });
+}
+
 pub fn primary_button(ui: &mut Ui, label: &str, enabled: bool, full_width: bool) -> Response {
     primary_button_with_icon(ui, None, label, enabled, full_width)
 }
@@ -144,6 +154,7 @@ pub fn primary_button_with_icon(
             Sense::hover()
         },
     );
+    button_info(&resp, label, enabled);
     let hover_t = ui.ctx().animate_bool_with_time(
         resp.id.with("h"),
         resp.hovered() && enabled,
@@ -228,6 +239,7 @@ pub fn secondary_button_with_icon(
             Sense::hover()
         },
     );
+    button_info(&resp, label, enabled);
     let hover_t = ui.ctx().animate_bool_with_time(
         resp.id.with("h"),
         resp.hovered() && enabled,
@@ -310,6 +322,7 @@ pub fn ghost_button_with_icon(
             Sense::hover()
         },
     );
+    button_info(&resp, label, enabled);
     let hover_t = ui.ctx().animate_bool_with_time(
         resp.id.with("h"),
         resp.hovered() && enabled,
@@ -428,6 +441,7 @@ pub fn icon_button(
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
     paint(painter, icon_rect, fg);
     let resp = if !tooltip.is_empty() {
+        button_info(&resp, tooltip, enabled);
         resp.on_hover_text(tooltip)
     } else {
         resp
@@ -454,6 +468,7 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
             Sense::hover()
         },
     );
+    button_info(&resp, label, enabled);
     let bg = if !enabled {
         t.surface_subtle
     } else if resp.is_pointer_button_down_on() {
@@ -475,7 +490,11 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
         rect,
         CornerRadius::same(RADIUS_CONTROL),
         bg,
-        Stroke::new(1.0_f32, if enabled { t.error_border } else { t.border }),
+        if enabled && resp.has_focus() {
+            t.focus_ring()
+        } else {
+            Stroke::new(1.0_f32, if enabled { t.error_border } else { t.border })
+        },
         StrokeKind::Middle,
     );
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
@@ -490,10 +509,10 @@ pub fn danger_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
 // 2. ToggleSwitch
 // =============================================================================
 
-pub fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool) -> Response {
+pub fn toggle_switch(ui: &mut Ui, label: &str, value: &mut bool, enabled: bool) -> Response {
     let t = theme::tokens(ui.ctx());
     let size = Vec2::new(38.0, 22.0);
-    let (rect, resp) = ui.allocate_exact_size(
+    let (rect, mut resp) = ui.allocate_exact_size(
         size,
         if enabled {
             Sense::click()
@@ -503,7 +522,16 @@ pub fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool) -> Response {
     );
     if enabled && resp.clicked() {
         *value = !*value;
+        resp.mark_changed();
     }
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            enabled && resp.enabled(),
+            *value,
+            label,
+        )
+    });
     let anim = ui
         .ctx()
         .animate_bool_with_time(resp.id, *value, theme::ANIM_BASE_S);
@@ -568,6 +596,14 @@ pub fn segmented_control(
                     );
                     let w = (galley.size().x + SP_16).max(48.0);
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::RadioButton,
+                            resp.enabled(),
+                            is_sel,
+                            *label,
+                        )
+                    });
                     let id = ui.id().with(&id_salt).with(i);
                     let anim = ui
                         .ctx()
@@ -855,16 +891,27 @@ pub fn elevated_card<R>(ui: &mut Ui, pad: i8, add_contents: impl FnOnce(&mut Ui)
         .inner
 }
 
+pub struct ToolRow<'a> {
+    pub icon: IconKind,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub is_fav: bool,
+    pub color: Color32,
+}
+
 pub fn tool_row(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     width: f32,
-    icon: IconKind,
-    title: &str,
-    description: &str,
-    is_fav: bool,
-    color: Color32,
+    options: ToolRow<'_>,
 ) -> (bool, bool) {
+    let ToolRow {
+        icon,
+        title,
+        description,
+        is_fav,
+        color,
+    } = options;
     let t = theme::tokens(ui.ctx());
     let detailed = width >= 340.0;
     let (r, _) = ui.allocate_exact_size(
@@ -879,6 +926,15 @@ pub fn tool_row(
         Sense::click(),
     );
     let pin = ui.interact(star, id.with("favorite"), Sense::click());
+    open.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, open.enabled(), title));
+    pin.widget_info(|| {
+        let label = if is_fav {
+            format!("Remove {title} from Favorites")
+        } else {
+            format!("Add {title} to Favorites")
+        };
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, pin.enabled(), label)
+    });
     let hot = open.hovered() || pin.hovered() || open.has_focus() || pin.has_focus();
     let k = ui
         .ctx()
@@ -962,6 +1018,7 @@ pub fn quick_action_tile(
 ) -> bool {
     let t = theme::tokens(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 118.0), Sense::click());
+    button_info(&resp, title, true);
     let p = ui.painter();
     let base = match icon {
         IconKind::Organize => Color32::from_rgb(100, 77, 220),
@@ -1332,6 +1389,7 @@ pub fn confirm_dialog(
 /// The whole banner is a file picker and reflects native drag feedback.
 pub fn drop_zone_hero(ui: &mut Ui, width: f32) -> bool {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 184.0), Sense::click());
+    button_info(&resp, "Open PDF", true);
     let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
     let hot = dragging || resp.hovered() || resp.has_focus();
     let p = ui.painter();
@@ -1459,6 +1517,7 @@ pub fn drop_zone(ui: &mut Ui, width: f32, height: f32, title: &str, subtitle: &s
         side + 18.0 + heading.size().y + detail.size().y + if compact { 0.0 } else { 56.0 };
     let (r, resp) =
         ui.allocate_exact_size(Vec2::new(width, height.max(content + 32.0)), Sense::click());
+    button_info(&resp, title, true);
     let hot = resp.hovered() || resp.has_focus() || ui.input(|i| !i.raw.hovered_files.is_empty());
     p.rect(
         r,
@@ -1625,16 +1684,22 @@ pub struct FileRowOutput {
     pub remove: bool,
 }
 
-pub fn file_row(
-    ui: &mut Ui,
-    index: usize,
-    total: usize,
-    name: &str,
-    full_path: &str,
-    meta: &str,
-    badge: Option<(&str, ToastKind)>,
-    reorderable: bool,
-) -> FileRowOutput {
+pub struct FileRow<'a> {
+    pub name: &'a str,
+    pub full_path: &'a str,
+    pub meta: &'a str,
+    pub badge: Option<(&'a str, ToastKind)>,
+    pub reorderable: bool,
+}
+
+pub fn file_row(ui: &mut Ui, index: usize, total: usize, options: FileRow<'_>) -> FileRowOutput {
+    let FileRow {
+        name,
+        full_path,
+        meta,
+        badge,
+        reorderable,
+    } = options;
     let t = theme::tokens(ui.ctx());
     let avail_w = ui.available_width().max(260.0);
     let row_h = 46.0;
@@ -1716,6 +1781,15 @@ pub fn file_row(
             Sense::click(),
         )
         .on_hover_text(full_path);
+    button_info(&name_resp, name, true);
+    if name_resp.has_focus() {
+        painter.rect_stroke(
+            name_rect,
+            RADIUS_CONTROL,
+            t.focus_ring(),
+            StrokeKind::Inside,
+        );
+    }
     painter.text(
         Pos2::new(x_name, rect.center().y),
         Align2::LEFT_CENTER,
@@ -1780,8 +1854,18 @@ pub fn file_row(
             Sense::click(),
         )
         .on_hover_text("Remove");
+    rem_resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            rem_resp.enabled(),
+            format!("Remove {name}"),
+        )
+    });
     if rem_resp.hovered() {
         painter.rect_filled(rem_r, CornerRadius::same(RADIUS_CONTROL), t.error_bg);
+    }
+    if rem_resp.has_focus() {
+        painter.rect_stroke(rem_r, RADIUS_CONTROL, t.focus_ring(), StrokeKind::Inside);
     }
     icons::paint_ui_icon(
         painter,
@@ -1811,12 +1895,24 @@ pub fn file_row(
         );
         let can_dn = index + 1 < total;
         let can_up = index > 0;
-        let dn_resp = ui
-            .interact(dn_r, ui.id().with(("frow_dn", index, name)), Sense::click())
-            .on_hover_text("Move down");
-        let up_resp = ui
-            .interact(up_r, ui.id().with(("frow_up", index, name)), Sense::click())
-            .on_hover_text("Move up");
+        let move_control = |rect, direction: &str, id, enabled| {
+            let sense = if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let response = ui.interact(rect, id, sense);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    enabled && response.enabled(),
+                    format!("Move {name} {direction}"),
+                )
+            });
+            response.on_hover_text(format!("Move {direction}"))
+        };
+        let up_resp = move_control(up_r, "up", ui.id().with(("frow_up", index, name)), can_up);
+        let dn_resp = move_control(dn_r, "down", ui.id().with(("frow_dn", index, name)), can_dn);
         let up_bg = if !can_up {
             t.surface_subtle
         } else if up_resp.hovered() {
@@ -1835,14 +1931,22 @@ pub fn file_row(
             up_r,
             CornerRadius::same(8),
             up_bg,
-            t.hairline_soft(),
+            if up_resp.has_focus() {
+                t.focus_ring()
+            } else {
+                t.hairline_soft()
+            },
             StrokeKind::Middle,
         );
         painter.rect(
             dn_r,
             CornerRadius::same(8),
             dn_bg,
-            t.hairline_soft(),
+            if dn_resp.has_focus() {
+                t.focus_ring()
+            } else {
+                t.hairline_soft()
+            },
             StrokeKind::Middle,
         );
         icons::paint_ui_icon(
@@ -2041,16 +2145,26 @@ pub struct ThumbnailTileOutput {
     pub delete: bool,
 }
 
+pub struct ThumbnailTile {
+    pub page_num: u32,
+    pub rotation_deg: i32,
+    pub selected: bool,
+    pub is_dragging: bool,
+}
+
 pub fn thumbnail_tile(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     width: f32,
     texture: Option<&egui::TextureHandle>,
-    page_num: u32,
-    rotation_deg: i32,
-    selected: bool,
-    is_dragging: bool,
+    options: ThumbnailTile,
 ) -> ThumbnailTileOutput {
+    let ThumbnailTile {
+        page_num,
+        rotation_deg,
+        selected,
+        is_dragging,
+    } = options;
     let t = theme::tokens(ui.ctx());
     let thumb_h = width * 1.32;
     let total_h = thumb_h + SP_24;

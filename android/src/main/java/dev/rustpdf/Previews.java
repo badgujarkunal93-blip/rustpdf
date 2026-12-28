@@ -102,6 +102,11 @@ final class Previews implements ServiceConnection {
                 Point points=reply.getData().getParcelable("points");
                 if(points!=null) sizes.put(req.file.getName()+":"+req.page,points);
             }
+            // Android 8 can retain a password error across unrelated PdfRenderer
+            // instances in one process. Rebind without dropping queued requests.
+            if (Build.VERSION.SDK_INT<=Build.VERSION_CODES.O_MR1 && PROTECTED.equals(problem)) {
+                disconnectRenderer();
+            }
             boolean deliver=requests.remove(target,req);
             target=null;
             if(deliver)req.callback.ready(bitmap,reply.arg1,problem);
@@ -131,6 +136,9 @@ final class Previews implements ServiceConnection {
         sizes.evictAll();
         counts.clear();
         cache.evictAll();
+        disconnectRenderer();
+    }
+    private void disconnectRenderer() {
         if (bound) context.unbindService(this);
         remote=null;
         bound=false;

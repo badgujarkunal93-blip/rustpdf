@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-#[cfg(windows)]
-mod notices;
 mod config;
 mod icons;
+#[cfg(windows)]
+mod notices;
 mod pdf_engine;
 mod pdf_preview;
 #[cfg(test)]
@@ -75,7 +75,7 @@ fn main() -> eframe::Result<()> {
         "RustPDF",
         options,
         Box::new(move |cc| {
-            let mut app = RustPdfApp::new(cc);
+            let mut app = RustPdfApp::new(cc, cfg);
             if let Some(pdf_path) = cli_pdf.clone() {
                 if open_in_viewer {
                     app.open_cli_pdf_in_viewer(pdf_path);

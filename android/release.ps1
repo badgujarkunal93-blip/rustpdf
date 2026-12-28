@@ -21,14 +21,14 @@ try {
     $env:RUSTPDF_PASSWORD = [System.Net.NetworkCredential]::new("",$secure).Password
     ./gradlew.bat assembleRelease
     if ($LASTEXITCODE) { throw "Release failed" }
-    New-Item -ItemType Directory -Force ../dist | Out-Null
-    $apk = Get-Item "build/outputs/apk/release/RustPDF-release.apk"
-    $version = [regex]::Match((Get-Content build.gradle -Raw), "versionName '([0-9.]+)'").Groups[1].Value
-    if (!$version) { throw "Missing versionName" }
-    Copy-Item -LiteralPath $apk.FullName -Destination "../dist/RustPDF-$version-universal.apk"
 } finally {
     Remove-Item Env:RUSTPDF_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:RUSTPDF_STORE -ErrorAction SilentlyContinue
 }
+
+$apk = Get-Item "build/outputs/apk/release/RustPDF-release.apk"
+$version = & "$PSScriptRoot/verify-release.ps1" -Apk $apk.FullName
+New-Item -ItemType Directory -Force ../dist | Out-Null
+Copy-Item -LiteralPath $apk.FullName -Destination "../dist/RustPDF-$version-universal.apk"
 
 

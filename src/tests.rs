@@ -1,6 +1,14 @@
 use crate::app::{RustPdfApp, Tool};
 use crate::icons;
-use crate::pdf_engine::{self, Bookmark, add_watermark_and_numbers, compare_pdfs, compress_pdf, compress_pdf_cancellable, crop_pdf, edit_bookmarks, edit_metadata, extract_images_from_pdf, flatten_bookmarks, flatten_pdf, images_to_pdf, inspect_pdf, merge_pdfs, overlay_pdf, pages_per_sheet, parse_page_ranges, protect_pdf, remove_metadata, remove_pages, repair_pdf, resize_pdf_pages, rotate_pages_bulk, sign_pdf, sort_pages_mode, split_pdf, transform_pages, unlock_pdf, validate_extract_ranges, validate_remove_ranges, web_optimize_pdf, CompressionLevel, PageSizePreset, PageTransform, PdfInfo, PdfMetadata, SortMode, WatermarkOptions};
+use crate::pdf_engine::{
+    self, add_watermark_and_numbers, compare_pdfs, compress_pdf, compress_pdf_cancellable,
+    crop_pdf, edit_bookmarks, edit_metadata, extract_images_from_pdf, flatten_bookmarks,
+    flatten_pdf, images_to_pdf, inspect_pdf, merge_pdfs, overlay_pdf, pages_per_sheet,
+    parse_page_ranges, protect_pdf, remove_metadata, remove_pages, repair_pdf, resize_pdf_pages,
+    rotate_pages_bulk, sign_pdf, sort_pages_mode, split_pdf, transform_pages, unlock_pdf,
+    validate_extract_ranges, validate_remove_ranges, web_optimize_pdf, Bookmark, CompressionLevel,
+    PageSizePreset, PageTransform, PdfInfo, PdfMetadata, SortMode, WatermarkOptions,
+};
 use crate::pdf_preview::{render_pdf_pages, render_pdf_preview};
 use crate::theme::Palette;
 use egui::Color32;
@@ -1455,9 +1463,12 @@ fn m4_edge_inplace_atomic_overwrite_and_cancellation() {
     assert!(
         compress_pdf_cancellable(&target, &sentinel, CompressionLevel::Low, Some(&cancel)).is_err()
     );
-    assert!(
-        pdf_engine::merge_pdfs_cancellable(&[target.clone()], &sentinel, Some(&cancel)).is_err()
-    );
+    assert!(pdf_engine::merge_pdfs_cancellable(
+        std::slice::from_ref(&target),
+        &sentinel,
+        Some(&cancel)
+    )
+    .is_err());
     assert!(
         pdf_engine::split_pdf_cancellable(&target, "1", false, &sentinel, Some(&cancel)).is_err()
     );
@@ -1477,7 +1488,7 @@ fn m4_edge_encrypted_pdf_guard_across_non_unlock_tools() {
 
     let out = dir.join("out.pdf");
     let out_dir = dir.join("out_dir");
-    assert!(merge_pdfs(&[enc.clone()], &out).is_err());
+    assert!(merge_pdfs(std::slice::from_ref(&enc), &out).is_err());
     assert!(split_pdf(&enc, "1", false, &out).is_err());
     assert!(compress_pdf(&enc, &out, CompressionLevel::Low).is_err());
     assert!(transform_pages(
@@ -1714,8 +1725,16 @@ fn m4_r4_theme_icons_and_ui_constraints_preserved() {
     assert_eq!(icons::INK, Color32::from_rgb(0x1E, 0x24, 0x2E));
     assert_eq!(icons::RUST, Color32::from_rgb(0xC2, 0x5E, 0x31));
 
-    // R4 behavior & theme invariants on src/app.rs
-    let app_src = include_str!("app.rs");
+    // Keep the same UI invariants across the app and its extracted modules.
+    let mut app_src = String::from(include_str!("app.rs"));
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
+    for entry in fs::read_dir(modules).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            app_src.push('\n');
+            app_src.push_str(&fs::read_to_string(path).unwrap());
+        }
+    }
     assert!(
         !app_src.contains("Event::Paste"),
         "Clipboard Paste feature must remain absent (R4)"
@@ -1751,15 +1770,9 @@ fn workspace_parent_dir() -> PathBuf {
 }
 
 #[test]
+#[ignore = "requires external samples in the workspace parent"]
 fn m4_real_world_uhv_lab_test_reports_end_to_end() {
     let sample = workspace_parent_dir().join("UHV-II_Lab_Test_Reports.pdf");
-    if !sample.exists() {
-        eprintln!(
-            "Skipping optional real-world sample test; file is not present: {}",
-            sample.display()
-        );
-        return;
-    }
     let sample_bytes = fs::metadata(&sample).unwrap().len();
 
     let dir = TempDirGuard::new("real_uhv");
@@ -1901,19 +1914,12 @@ fn m4_real_world_uhv_lab_test_reports_end_to_end() {
 }
 
 #[test]
+#[ignore = "requires external samples in the workspace parent"]
 fn m4_real_world_screenshots_652_to_662_images_to_pdf_and_preview() {
     let parent = workspace_parent_dir();
     let shots: Vec<PathBuf> = (652..=662)
         .map(|n| parent.join(format!("Screenshot ({}).png", n)))
         .collect();
-    if let Some(missing) = shots.iter().find(|s| !s.exists()) {
-        eprintln!(
-            "Skipping optional real-world screenshot test; sample file is not present: {}",
-            missing.display()
-        );
-        return;
-    }
-
     let dir = TempDirGuard::new("real_screenshots");
     let out_pdf = dir.join("screenshots_11.pdf");
     let count = images_to_pdf(&shots, &out_pdf, PageSizePreset::FitToImage, 0.0).unwrap();
@@ -2010,8 +2016,7 @@ fn selected_pages_export_preserves_order_rotation_and_selection() {
     assert_eq!(inspect_pdf(&pdf_out).unwrap().page_count, 2);
 
     let txt_out = dir.join("selected.txt");
-    let (pages, chars) =
-        pdf_pages_to_text_cancellable(&src, &txt_out, &transforms, None).unwrap();
+    let (pages, chars) = pdf_pages_to_text_cancellable(&src, &txt_out, &transforms, None).unwrap();
     assert_eq!(pages, 2);
     assert!(chars > 0);
     let text = std::fs::read_to_string(&txt_out).unwrap();
@@ -2067,13 +2072,33 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
             pdf_to_images_cancellable(&src, &jpg_dir, ImageExportFormat::Jpg, 96, None).unwrap();
         assert_eq!(n2, 3);
         for (dir, ext) in [(&img_dir, "png"), (&jpg_dir, "jpg")] {
-            let read = |page| image::open(dir.join(format!("sample_page_{page:03}.{ext}"))).unwrap().to_rgb8();
+            let read = |page| {
+                image::open(dir.join(format!("sample_page_{page:03}.{ext}")))
+                    .unwrap()
+                    .to_rgb8()
+            };
             let first = read(1);
             assert!(first.width() > 0 && first.height() > first.width());
             #[cfg(target_os = "linux")]
             assert_eq!(first.dimensions(), (816, 1056));
             assert!(first.pixels().any(|p| p[0] < 100));
             assert!(first != read(3), "different pages rendered identically");
+            if ext == "jpg" {
+                let reference = image::open(img_dir.join("sample_page_001.png"))
+                    .unwrap()
+                    .to_rgb8();
+                assert_eq!(reference.dimensions(), first.dimensions());
+                // Compare ink regions so a mostly white page cannot hide missing text.
+                let mut ink = 0u64;
+                let mut error = 0u64;
+                for (a, b) in reference.pixels().zip(first.pixels()) {
+                    if a[0].min(b[0]) < 180 {
+                        ink += 1;
+                        error += u64::from(a[0].abs_diff(b[0]));
+                    }
+                }
+                assert!(ink > 0 && error < 25 * ink, "JPEG and PNG ink diverged");
+            }
         }
     }
 }
@@ -2228,17 +2253,19 @@ fn phase2_compress_advanced_redact_split_merge_and_batch() {
 fn phase3_config_json_roundtrip_and_friendly_errors() {
     use crate::config::{friendly_error_message, AppConfig, PreviewQuality, ThemeMode};
 
-    let mut cfg = AppConfig::default();
-    cfg.theme_mode = ThemeMode::Dark;
-    cfg.ask_before_overwrite = false;
-    cfg.preview_quality = PreviewQuality::High;
-    cfg.enable_local_log = false;
-    cfg.first_run_dismissed = true;
-    cfg.window_width = 1280.0;
-    cfg.window_height = 800.0;
-    cfg.default_output_dir = Some(PathBuf::from(r"C:\Temp\Out"));
-    cfg.last_used_dir = Some(PathBuf::from(r"C:\Temp\Last"));
-    cfg.recent_files = vec![PathBuf::from(r"C:\Docs\my file.pdf")];
+    let cfg = AppConfig {
+        theme_mode: ThemeMode::Dark,
+        ask_before_overwrite: false,
+        preview_quality: PreviewQuality::High,
+        enable_local_log: false,
+        first_run_dismissed: true,
+        window_width: 1280.0,
+        window_height: 800.0,
+        default_output_dir: Some(PathBuf::from(r"C:\Temp\Out")),
+        last_used_dir: Some(PathBuf::from(r"C:\Temp\Last")),
+        recent_files: vec![PathBuf::from(r"C:\Docs\my file.pdf")],
+        ..Default::default()
+    };
 
     let json = cfg.to_json();
     let parsed = AppConfig::from_json(&json);
@@ -2306,7 +2333,7 @@ fn redesign_batch_cancel_flag_skips_pending_items() {
     let results = seen.lock().unwrap();
     assert_eq!(results.len(), 3);
     assert!(results.iter().all(|(_, was_cancelled)| *was_cancelled));
-    assert!(Arc::new(AtomicBool::new(false)).load(Ordering::Relaxed) == false);
+    assert!(!Arc::new(AtomicBool::new(false)).load(Ordering::Relaxed));
 }
 
 #[test]
@@ -2331,6 +2358,58 @@ fn redesign_ingest_batch_and_merge_routes_cleanly() {
 // =============================================================================
 // Phase 4 Stress Tests (500-page PDF & Unicode filenames/paths)
 // =============================================================================
+
+pub(crate) fn assert_white_preview(rgb: &[u8]) {
+    // Poppler can round neutral white down one level when scaling a raster page.
+    if cfg!(target_os = "linux") && rgb == [254; 3] {
+        return;
+    }
+    assert_eq!(rgb, &[255; 3]);
+}
+
+#[test]
+fn repeated_document_operations_preserve_source_and_outputs() {
+    use crate::pdf_engine::{redact_pdf_cancellable, RedactionRect};
+    let dir = TempDirGuard::new("repeat");
+    let source = dir.join("source.pdf");
+    let output = dir.join("copy.pdf");
+    p2_make_pdf(&source, 2, "Repeated export");
+    let original = fs::read(&source).unwrap();
+    let rounds = stress_rounds();
+    let mut timings = Vec::with_capacity(rounds);
+    for round in 0..rounds {
+        let start = std::time::Instant::now();
+        let page = (round % 2) + 1;
+        let mask = RedactionRect {
+            page: page as u32,
+            x0: 0.25,
+            y0: 0.25,
+            x1: 0.75,
+            y1: 0.75,
+        };
+        redact_pdf_cancellable(&source, &output, &[mask], None).unwrap();
+        assert_eq!(inspect_pdf(&output).unwrap().page_count, 2);
+        for index in 0..2 {
+            let rendered = crate::pdf_preview::render_single_pdf_page(&output, index, 144).unwrap();
+            let center = ((rendered.height / 2) * rendered.width + rendered.width / 2) * 4;
+            let rgb = &rendered.rgba[center..center + 3];
+            if index + 1 == page {
+                assert_eq!(rgb, &[0; 3]);
+            } else {
+                assert_white_preview(rgb);
+            }
+        }
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read_dir(source.parent().unwrap()).unwrap().count(), 2);
+        timings.push(start.elapsed());
+    }
+    timings.sort_unstable();
+    eprintln!(
+        "Repeated export ({rounds} rounds) median {:?}, p95 {:?}",
+        timings[rounds / 2],
+        timings[(rounds * 95).div_ceil(100) - 1]
+    );
+}
 
 #[test]
 fn phase4_large_500_page_and_unicode_path() {
@@ -2389,8 +2468,10 @@ fn cli_launch_args_and_hotkey_config_roundtrip() {
     assert!(a3.open_in_viewer);
     assert!(a3.path.is_none());
 
-    let mut cfg = AppConfig::default();
-    cfg.quick_open_hotkey = QuickOpenHotkey::AltSpace;
+    let cfg = AppConfig {
+        quick_open_hotkey: QuickOpenHotkey::AltSpace,
+        ..Default::default()
+    };
     let json = cfg.to_json();
     let parsed = AppConfig::from_json(&json);
     assert_eq!(parsed.quick_open_hotkey, QuickOpenHotkey::AltSpace);
@@ -2441,4 +2522,265 @@ fn bookmarks_preserve_children_under_header_without_dest() {
             .any(|(title, page)| title == "Child Section" && *page == 2),
         "expected nested Child Section under destinationless header, got: {flat:?}"
     );
+}
+
+#[test]
+fn truncated_pdf_does_not_replace_existing_export() {
+    let dir = TempDirGuard::new("truncated");
+    let input = dir.join("broken.pdf");
+    let output = dir.join("existing.pdf");
+    build_simple_pdf(&output, 1, 200., 300., "Keep this");
+    let original = fs::read(&output).unwrap();
+    for bytes in [b"".as_slice(), b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog"] {
+        fs::write(&input, bytes).unwrap();
+        assert!(inspect_pdf(&input).is_err());
+        assert!(remove_metadata(&input, &output).is_err());
+        assert_eq!(fs::read(&output).unwrap(), original);
+    }
+}
+
+#[test]
+fn tool_row_exposes_distinct_accessible_actions() {
+    use crate::ui_kit::{tool_row, ToolRow};
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    ctx.enable_accesskit();
+    for (is_fav, action) in [
+        (false, "Add Merge PDF to Favorites"),
+        (true, "Remove Merge PDF from Favorites"),
+    ] {
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                tool_row(
+                    ui,
+                    "merge",
+                    280.0,
+                    ToolRow {
+                        icon: icons::IconKind::Merge,
+                        title: "Merge PDF",
+                        description: "Combine files",
+                        is_fav,
+                        color: Color32::BLUE,
+                    },
+                );
+            });
+        });
+        let tree = output.platform_output.accesskit_update.unwrap();
+        for label in ["Merge PDF", action] {
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.role() == egui::accesskit::Role::Button
+                        && node.label() == Some(label)),
+                "Missing button {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn streamed_text_export_preserves_output_on_late_invalid_page() {
+    let dir = TempDirGuard::new("text_atomic");
+    let input = dir.join("input.pdf");
+    let output = dir.join("out.txt");
+    build_simple_pdf(&input, 2, 200., 300., "Sample");
+    fs::write(&output, b"existing").unwrap();
+    let page = |original_page| PageTransform {
+        original_page,
+        rotation_delta: 0,
+    };
+    assert!(
+        pdf_engine::pdf_pages_to_text_cancellable(&input, &output, &[page(1), page(3)], None)
+            .is_err()
+    );
+    assert_eq!(fs::read(&output).unwrap(), b"existing");
+    let result =
+        pdf_engine::pdf_pages_to_text_cancellable(&input, &output, &[page(2), page(1)], None)
+            .unwrap();
+    assert_eq!(result.0, 2);
+    let text = fs::read_to_string(&output).unwrap();
+    assert!(text.starts_with("=== Page 2 ===\n"));
+    assert!(text.contains("\n\n=== Page 1 ===\n"));
+}
+
+#[test]
+fn large_text_export_matches_page_order_and_counts() {
+    let dir = TempDirGuard::new("large_text");
+    let input = dir.join("input.pdf");
+    let output = dir.join("output.txt");
+    let count = 1000;
+    build_simple_pdf(&input, count, 612., 792., "Report");
+    let start = std::time::Instant::now();
+    let info = inspect_pdf(&input).unwrap();
+    let inspection = start.elapsed();
+    assert_eq!(info.page_count, count);
+    let start = std::time::Instant::now();
+    let result = pdf_engine::pdf_to_text_cancellable(&input, &output, None).unwrap();
+    eprintln!(
+        "{count} pages: inspection {inspection:?}, text export {:?}",
+        start.elapsed()
+    );
+    let mut expected = String::new();
+    let mut chars = 0;
+    for page in 1..=count {
+        let text = format!("Report-P{page}");
+        chars += text.len();
+        expected.push_str(&format!("=== Page {page} ===\n{text}\n\n"));
+    }
+    assert_eq!(result, (count, chars));
+    assert_eq!(fs::read_to_string(output).unwrap(), expected);
+}
+
+#[test]
+fn text_export_keeps_nested_resources_rotation_and_duplicate_pages() {
+    let dir = TempDirGuard::new("nested_text");
+    let input = dir.join("input.pdf");
+    let output = dir.join("selected.txt");
+    build_simple_pdf(&input, 2, 612., 792., "Nested");
+    let mut doc = Document::load(&input).unwrap();
+    let root = doc
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let ids = doc.get_pages();
+    let resources = doc
+        .get_dictionary_mut(ids[&2])
+        .unwrap()
+        .remove(b"Resources")
+        .unwrap();
+    let branch = doc.add_object(dictionary! {
+        "Type"=>"Pages", "Parent"=>root, "Count"=>1, "Kids"=>vec![Object::Reference(ids[&2])],
+        "Resources"=>resources, "CropBox"=>vec![0.into(),0.into(),240.into(),300.into()]
+    });
+    let leaf = doc.get_dictionary_mut(ids[&2]).unwrap();
+    leaf.set("Parent", branch);
+    leaf.remove(b"MediaBox");
+    let tree = doc.get_dictionary_mut(root).unwrap();
+    tree.set(
+        "Kids",
+        vec![Object::Reference(ids[&1]), Object::Reference(branch)],
+    );
+    tree.set("Rotate", 90);
+    tree.set("MediaBox", vec![0.into(), 0.into(), 400.into(), 600.into()]);
+    doc.save(&input).unwrap();
+    let original = fs::read(&input).unwrap();
+    assert_eq!(inspect_pdf(&input).unwrap().page_sizes_pt[1], (300., 240.));
+    let transforms = [2, 1, 2].map(|original_page| PageTransform {
+        original_page,
+        rotation_delta: 0,
+    });
+    pdf_engine::pdf_pages_to_text_cancellable(&input, &output, &transforms, None).unwrap();
+    assert_eq!(
+        fs::read_to_string(output).unwrap(),
+        "=== Page 2 ===\nNested-P2\n\n=== Page 1 ===\nNested-P1\n\n=== Page 2 ===\nNested-P2\n\n"
+    );
+    assert_eq!(fs::read(input).unwrap(), original);
+}
+
+mod regression;
+
+fn stress_rounds() -> usize {
+    let rounds = std::env::var("RUSTPDF_STRESS_ROUNDS")
+        .map(|value| value.parse::<usize>().expect("invalid stress round count"))
+        .unwrap_or(2);
+    assert!((1..=1000).contains(&rounds));
+    rounds
+}
+
+#[test]
+fn accessibility_control_states() {
+    use crate::ui_kit as kit;
+    use egui::accesskit::{Role, Toggled};
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    ctx.enable_accesskit();
+    let output = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            kit::primary_button(ui, "Export", true, false);
+            kit::secondary_button(ui, "Cancel", false);
+            kit::ghost_button(ui, "Undo", false, true);
+            kit::danger_button(ui, "Delete", true);
+            kit::toggle_switch(ui, "Ask before overwriting", &mut true, true);
+            kit::segmented_control(ui, "quality", &["Low", "High"], &mut 1usize);
+            kit::file_row(
+                ui,
+                0,
+                2,
+                kit::FileRow {
+                    name: "report.pdf",
+                    full_path: "C:/report.pdf",
+                    meta: "1 page",
+                    badge: None,
+                    reorderable: true,
+                },
+            );
+        });
+    });
+    let tree = output.platform_output.accesskit_update.unwrap();
+    let find = |label: &str| {
+        tree.nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.label() == Some(label))
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    for label in [
+        "Export",
+        "Undo",
+        "Delete",
+        "Remove report.pdf",
+        "Move report.pdf down",
+    ] {
+        assert_eq!(find(label).role(), Role::Button);
+        assert!(!find(label).is_disabled());
+    }
+    assert!(find("Cancel").is_disabled());
+    assert!(find("Move report.pdf up").is_disabled());
+    assert_eq!(find("Ask before overwriting").role(), Role::CheckBox);
+    assert_eq!(
+        find("Ask before overwriting").toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(find("High").role(), Role::RadioButton);
+    assert_eq!(find("High").toggled(), Some(Toggled::True));
+    assert_eq!(find("Low").toggled(), Some(Toggled::False));
+}
+
+#[test]
+fn accessibility_keyboard_skips_disabled_and_activates_toggle() {
+    use crate::ui_kit as kit;
+    let ctx = egui::Context::default();
+    crate::theme::install_fonts(&ctx);
+    let mut checked = false;
+    let mut frame = |key: Option<egui::Key>| {
+        let mut input = egui::RawInput::default();
+        if let Some(key) = key {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let mut result = (false, false, false);
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let first = kit::primary_button(ui, "Save", true, false);
+                if key.is_none() {
+                    first.request_focus();
+                }
+                kit::secondary_button(ui, "Unavailable", false);
+                let toggle = kit::toggle_switch(ui, "Ask before overwriting", &mut checked, true);
+                result = (toggle.has_focus(), toggle.changed(), checked);
+            });
+        });
+        result
+    };
+    frame(None);
+    assert!(frame(Some(egui::Key::Tab)).0);
+    assert_eq!(frame(Some(egui::Key::Space)), (true, true, true));
 }

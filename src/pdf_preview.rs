@@ -403,16 +403,16 @@ impl PdfSession {
                 anyhow::Error::new(err).context("PdfDocument async load failed")
             }
         })?;
-        Ok(Self {
-            doc,
-            _winrt_guard,
-        })
+        Ok(Self { doc, _winrt_guard })
     }
 
     /// Returns each page's display size in DIPs, matching the orientation the
     /// Windows.Data.Pdf renderer will produce.
     pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>> {
-        let count = self.doc.PageCount().context("Failed to read PDF page count")? as usize;
+        let count = self
+            .doc
+            .PageCount()
+            .context("Failed to read PDF page count")? as usize;
         let mut sizes = Vec::with_capacity(count);
         for i in 0..count {
             let idx = u32::try_from(i).context("Page index exceeds supported range")?;
@@ -463,7 +463,8 @@ impl PdfSession {
             anyhow::bail!("Rendered page {} produced empty stream", page_index + 1);
         }
         let size_u32 = u32::try_from(size).context("Rendered page exceeds 4 GiB stream limit")?;
-        let size_usize = usize::try_from(size).context("Rendered page exceeds addressable memory")?;
+        let size_usize =
+            usize::try_from(size).context("Rendered page exceeds addressable memory")?;
         stream.Seek(0).ok();
 
         let input_stream = stream
@@ -670,7 +671,9 @@ mod tests {
         assert_eq!(first.rgba.len(), first.width * first.height * 4);
         assert!(last.width > 0 && last.height > 0);
         assert_eq!(last.rgba.len(), last.width * last.height * 4);
-        let err = session.render_page(3, 240).expect_err("out-of-range page should fail");
+        let err = session
+            .render_page(3, 240)
+            .expect_err("out-of-range page should fail");
         assert!(!format!("{err:#}").is_empty());
         drop(session);
         let _ = std::fs::remove_file(&path);
@@ -679,7 +682,9 @@ mod tests {
     #[test]
     fn pdf_session_rejects_encrypted_pdf_with_actionable_error() {
         let path = write_temp_pdf("session_encrypted", 1, true);
-        let err = PdfSession::open(&path).err().expect("encrypted session should fail");
+        let err = PdfSession::open(&path)
+            .err()
+            .expect("encrypted session should fail");
         assert!(format!("{err:#}").contains("password-protected"));
         let _ = std::fs::remove_file(&path);
     }

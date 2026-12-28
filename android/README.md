@@ -1,4 +1,4 @@
-# RustPDF Android 0.5.4
+# RustPDF Android 0.5.5
 
 Android 8 (API 26) and later. The universal APK supports ARM64, ARMv7, x86 and x86-64 and updates earlier signed releases. Debug builds use a separate application ID.
 
@@ -47,6 +47,8 @@ Gradle runs build-native.ps1 for all four ABIs, generates dependency notices fro
 
 ## Signing and updates
 
+Before copying an APK to `dist`, the release script checks the signature, pinned certificate, package, version, SDK levels, release mode and four native libraries. To verify an existing APK without a private key, run `./verify-release.ps1 -Apk ../dist/RustPDF-0.5.5-universal.apk` from this directory. A new signing identity requires an explicit review of the certificate fingerprint in `verify-release.ps1` and upgrade compatibility.
+
 Run ./release.ps1 under the original Windows account. It uses the existing key in the user profile under .android/rustpdf-release and writes one signed universal APK to dist. The password is encrypted with Windows DPAPI. Do not commit the key, its password or any secrets. Securely back up the PKCS12 file and store its password separately in a password manager. A copy of the DPAPI file alone may be unusable on another account or machine. Use -Initialize only for a new signing identity. A different key cannot update this installation. Increase versionCode for future releases.
 
 Certificate SHA-256 fingerprint
@@ -57,7 +59,9 @@ Certificate SHA-256 fingerprint
 
 ## Validation
 
-Android 15 x86-64 emulator tests cover one generated fixture per tool, opening all tool screens, zoom gestures and placement controls. A signed build opened an external 120-page file. Dragging page 1 after page 2 and saving preserved all 120 pages in the requested order, verified with PyMuPDF. Tests do not cover every option or malformed file. Before public distribution, test actual ARM devices, Android 8 and recent Android versions, low memory, large scans, interruption, complex forms, signed inputs, multilingual text and independent redaction review.
+The x86-64 emulator matrix covers Android 8.0 (API 26, Pixel 2), Android 15 (API 35, Pixel 6 and Pixel Tablet) and Android 16 (API 36, Pixel 6). Tests cover one generated fixture per tool, opening all tool screens, zoom gestures, placement controls and opening an ordinary PDF immediately after a password-protected one.
+
+Run `./gradlew.bat connectedDebugAndroidTest` from this directory on Windows with a dedicated emulator. The GitHub Actions device jobs use the same debug APKs across the matrix. A signed build opened an external 120-page file. Dragging page 1 after page 2 and saving preserved all 120 pages in the requested order, verified with PyMuPDF. Tests do not cover every option or malformed file. Before public distribution, test actual ARM devices, Android 17, low memory, large scans, interruption, complex forms, signed inputs, multilingual text and independent redaction review.
 
 ## Android updates
 
