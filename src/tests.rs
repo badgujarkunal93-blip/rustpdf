@@ -1006,6 +1006,47 @@ fn sign_remove_background_clears_shadowed_paper_and_keeps_ink() {
 }
 
 #[test]
+fn sign_remove_background_keeps_bold_coloured_strokes() {
+    // A light-blue band thick enough to cover whole sampling cells.
+    let mut img = RgbImage::from_pixel(240, 80, Rgb([240, 240, 240]));
+    for y in 20..60 {
+        for x in 0..240 {
+            img.put_pixel(x, y, Rgb([100, 160, 200]));
+        }
+    }
+    let out = pdf_engine::remove_signature_background(&image::DynamicImage::ImageRgb8(img), 0.5);
+    assert_eq!(out.get_pixel(120, 5).0[3], 0, "paper must be transparent");
+    for (x, y) in [(5, 30), (120, 40), (235, 55)] {
+        assert_eq!(out.get_pixel(x, y).0[3], 255, "band at ({x},{y}) must stay opaque");
+    }
+}
+
+#[test]
+fn sign_remove_background_clears_deep_shadow_gradient() {
+    let mut img = RgbImage::new(240, 80);
+    for (x, _, px) in img.enumerate_pixels_mut() {
+        let v = (245.0 - 180.0 * x as f32 / 239.0) as u8;
+        *px = Rgb([v, v, v]);
+    }
+    let out = pdf_engine::remove_signature_background(&image::DynamicImage::ImageRgb8(img), 0.5);
+    let max_alpha = out.pixels().map(|p| p.0[3]).max().unwrap();
+    assert_eq!(max_alpha, 0, "shadowed paper must not turn into ink");
+}
+
+#[test]
+fn sign_remove_background_keeps_transparent_cutout() {
+    let mut img = RgbaImage::new(120, 40);
+    for y in 15..25 {
+        for x in 0..120 {
+            img.put_pixel(x, y, Rgba([30, 60, 200, 255]));
+        }
+    }
+    let out = pdf_engine::remove_signature_background(&image::DynamicImage::ImageRgba8(img), 0.5);
+    assert_eq!(out.get_pixel(60, 20).0[3], 255, "cut-out ink must stay visible");
+    assert_eq!(out.get_pixel(60, 5).0[3], 0, "transparent areas must stay transparent");
+}
+
+#[test]
 fn sign_with_remove_background_adds_soft_mask_to_opaque_photo() {
     let dir = TempDirGuard::new("sign_remove_bg");
     let src = dir.join("complex.pdf");

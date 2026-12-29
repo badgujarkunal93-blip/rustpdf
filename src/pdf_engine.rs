@@ -3256,9 +3256,10 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
     }
     let lum = |p: &[u8]| (299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32) / 1000;
 
-    let cell = (w.max(h) / 12).clamp(8, 256);
+    // Cells scale with the image so the result does not depend on its resolution.
+    let cell = (w.max(h) / 12).max(8);
     let (gw, gh) = (w.div_ceil(cell) as usize, h.div_ceil(cell) as usize);
-    let mut grid: Vec<Option<[f32; 3]>> = vec![None; gw * gh];
+    let mut grid: Vec<[f32; 3]> = vec![[255.0; 3]; gw * gh];
     let mut samples: Vec<(u32, [u8; 3])> = Vec::with_capacity((cell * cell) as usize);
     for gy in 0..gh {
         for gx in 0..gw {
@@ -3267,13 +3268,10 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
             for y in y0..(y0 + cell).min(h) {
                 for x in x0..(x0 + cell).min(w) {
                     let p = out.get_pixel(x, y).0;
-                    if p[3] >= 128 {
-                        samples.push((lum(&p), [p[0], p[1], p[2]]));
-                    }
+                    // Already-transparent areas of a cut-out stand in for white paper.
+                    let rgb = if p[3] >= 128 { [p[0], p[1], p[2]] } else { [255; 3] };
+                    samples.push((lum(&rgb), rgb));
                 }
-            }
-            if samples.is_empty() {
-                continue;
             }
             // Paper is the brightest part of each cell; average its top 10%.
             let take = (samples.len() / 10).max(1);
@@ -3285,23 +3283,67 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
                     acc[k] += c[k] as f32;
                 }
             }
-            grid[gy * gw + gx] = Some(acc.map(|v| v / take as f32));
+            grid[gy * gw + gx] = acc.map(|v| v / take as f32);
         }
     }
 
-    // Cells that are mostly ink would look like dark "paper"; replace them (and empty
-    // cells) with the typical paper colour so bold strokes are not erased.
-    let mut known: Vec<[f32; 3]> = grid.iter().flatten().copied().collect();
+    // A cell covered entirely by a bold stroke looks like dark or coloured "paper". Such a
+    // cell is much darker, or much more colourful, than its brightest neighbouring paper
+    // cell, whereas shadows change gradually from cell to cell. Ink cells are found
+    // iteratively (so blobs are peeled from the outside in), then filled from neighbours.
     let cell_lum = |c: &[f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-    known.sort_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)));
-    let typical = known.get(known.len() / 2).copied().unwrap_or([255.0; 3]);
-    for c in grid.iter_mut() {
-        match c {
-            Some(v) if cell_lum(v) >= cell_lum(&typical) * 0.6 => {}
-            _ => *c = Some(typical),
+    let chroma = |c: &[f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let neighbours = |i: usize| {
+        let (cx, cy) = ((i % gw) as isize, (i / gw) as isize);
+        (-1..=1isize)
+            .flat_map(move |dy| (-1..=1isize).map(move |dx| (cx + dx, cy + dy)))
+            .filter(move |&(x, y)| {
+                (x, y) != (cx, cy) && x >= 0 && y >= 0 && x < gw as isize && y < gh as isize
+            })
+            .map(move |(x, y)| y as usize * gw + x as usize)
+    };
+    let mut by_lum = grid.clone();
+    by_lum.sort_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)));
+    let typical = by_lum[by_lum.len() / 2];
+    let mut paper = vec![true; grid.len()];
+    for _ in 0..gw.max(gh) {
+        let prev = paper.clone();
+        for i in (0..grid.len()).filter(|&i| prev[i]) {
+            let reference = neighbours(i)
+                .filter(|&j| prev[j])
+                .map(|j| grid[j])
+                .max_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)))
+                .unwrap_or(typical);
+            if cell_lum(&grid[i]) < 0.75 * cell_lum(&reference)
+                || chroma(&grid[i]) > chroma(&reference) + 40.0
+            {
+                paper[i] = false;
+            }
+        }
+        if paper == prev {
+            break;
         }
     }
-    let grid: Vec<[f32; 3]> = grid.into_iter().map(|c| c.unwrap_or(typical)).collect();
+    if !paper.iter().any(|&p| p) {
+        grid.fill(typical);
+    } else {
+        while paper.iter().any(|&p| !p) {
+            let prev = paper.clone();
+            for i in (0..grid.len()).filter(|&i| !prev[i]) {
+                let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
+                for j in neighbours(i).filter(|&j| prev[j]) {
+                    for k in 0..3 {
+                        acc[k] += grid[j][k];
+                    }
+                    n += 1.0;
+                }
+                if n > 0.0 {
+                    grid[i] = acc.map(|v| v / n);
+                    paper[i] = true;
+                }
+            }
+        }
+    }
 
     let strength = strength.clamp(0.0, 1.0);
     let lo = 0.06 + 0.30 * strength;
