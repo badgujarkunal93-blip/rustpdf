@@ -5424,7 +5424,12 @@ impl RustPdfApp {
                                         body.request_focus();
                                     }
                                     if body.drag_started() {
-                                        if let Some(p) = body.interact_pointer_pos() {
+                                        // Measure the grab from where the button went down; the
+                                        // current position is already past the drag threshold.
+                                        let origin = ui
+                                            .input(|i| i.pointer.press_origin())
+                                            .or(body.interact_pointer_pos());
+                                        if let Some(p) = origin {
                                             let grab = p - srect.min;
                                             ui.data_mut(|d| d.insert_temp(body_id, grab));
                                         }
@@ -5442,11 +5447,14 @@ impl RustPdfApp {
                                         if let Some(p) = handle.interact_pointer_pos() {
                                             // Resize from the corner while the top-left stays put,
                                             // limited to the room right of and below that corner.
-                                            let by_x = (p.x - srect.left()) / sx;
-                                            let by_y = (p.y - srect.top()) / sy / aspect;
+                                            // Project the pointer onto the proportional resize
+                                            // diagonal, so moving inward on either axis shrinks it.
+                                            let dx = (p.x - srect.left()) / sx;
+                                            let dy = (p.y - srect.top()) / sy;
+                                            let want = (dx + aspect * dy) / (1.0 + aspect * aspect);
                                             let room = (pw - x).min((y + dh) / aspect);
                                             let (_, _, nw, nh) =
-                                                place(by_x.max(by_y).min(room), 0.0, 0.0);
+                                                place(want.min(room), 0.0, 0.0);
                                             let (x, y) = to_pcts(srect.min, nw, nh);
                                             sig_update = Some((page_no, x, y, nw));
                                         }
@@ -10122,6 +10130,50 @@ fn sign_preview_drops_job_for_setting_switched_away_from() {
     let (_, stale) = app.sig_texture(&ctx).expect("preview kept");
     assert!(!stale, "the cached preview matches the selected setting again");
     assert!(app.sig_proc.is_none(), "the outdated job must be dropped, not applied later");
+}
+
+#[cfg(test)]
+#[test]
+fn sign_quick_drag_moves_by_the_full_pointer_distance() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut app = sign_ui_app(0.5, 0.5);
+    let (mut t, none) = (0.0, egui::Modifiers::NONE);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let sig = ctx.read_response(sig_body_id(1)).expect("signature drawn").rect;
+    let start = sig.center();
+    let end = start + Vec2::new(60.0, 0.0);
+    // Press, a single move past the drag threshold, release.
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(start, true));
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![egui::Event::PointerMoved(end)]);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(end, false));
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let moved = ctx.read_response(sig_body_id(1)).expect("signature drawn").rect;
+    assert!(
+        (moved.left() - sig.left() - 60.0).abs() < 1.0,
+        "expected a 60 px move, got {}",
+        moved.left() - sig.left()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn sign_dragging_corner_straight_left_shrinks_the_signature() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut app = sign_ui_app(0.5, 0.5);
+    let (mut t, none) = (0.0, egui::Modifiers::NONE);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let w0 = app.sig_width_pt;
+    let h = ctx.read_response(sig_handle_id(1)).expect("handle drawn").rect.center();
+    let to = h - Vec2::new(40.0, 0.0);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(h, true));
+    for step in 1..=4 {
+        let p = h - Vec2::new(10.0 * step as f32, 0.0);
+        sign_ui_frame(&ctx, &mut app, &mut t, none, vec![egui::Event::PointerMoved(p)]);
+    }
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(to, false));
+    assert!(app.sig_width_pt < w0 - 5.0, "width stayed {} (was {w0})", app.sig_width_pt);
 }
 
 #[cfg(test)]
