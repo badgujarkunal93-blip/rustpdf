@@ -73,7 +73,7 @@ On Android, tap the page counter to jump straight to a page. Use the download ar
 | One PDF from several reports | In **Merge PDF**, reorder the files and enter a different page range for each one. |
 | A smaller email attachment | In **Compress PDF**, set a target size or adjust image quality and resolution. |
 | A figure for a presentation | Use **Extract PDF Images** for the embedded picture or **PDF to Images** for the whole page. |
-| A signature on a form | In **Sign PDF**, position a signature image on the page. This adds a visible mark, not a digital certificate. |
+| A signature on a form | In **Sign PDF**, drag a signature image into place and remove its paper background. This adds a visible mark, not a digital certificate. |
 
 On desktop, press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search tools. Star a tool to keep it in **Favorites**.
 
@@ -104,7 +104,7 @@ On desktop, press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search tools. Star a tool to
 
 ### Security & sign
 
-- **Sign PDF** — Place a signature image on a page.
+- **Sign PDF** — Drag a signature image onto any page and resize it from its corner. Remove the paper background from photographed or scanned signatures.
 - **Protect PDF** — Encrypt with AES-256 and configure print, copy, and edit permissions.
 - **Unlock PDF** — Decrypt password-protected PDFs when you provide the password.
 - **Redact PDF** — Mark content on the preview for removal.

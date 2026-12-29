@@ -977,6 +977,56 @@ fn m4_tool_14_sign_preserves_alpha_and_existing_xobjects() {
     assert!(sign_pdf(&src, &sig, &dir.join("bad_sig.pdf"), 99, 0.5, 0.5, 80.0).is_err());
 }
 
+/// Paper photographed with a shadow: bright on the left, much darker on the right,
+/// crossed by a dark-blue horizontal ink stroke.
+fn photographed_signature(w: u32, h: u32) -> RgbImage {
+    let mut img = RgbImage::new(w, h);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let paper = 245.0 - 85.0 * (x as f32 / (w - 1) as f32);
+        *px = if (h / 2 - 2..h / 2 + 2).contains(&y) {
+            Rgb([20, 30, 110])
+        } else {
+            let p = paper as u8;
+            Rgb([p, p, p.saturating_sub(6)])
+        };
+    }
+    img
+}
+
+#[test]
+fn sign_remove_background_clears_shadowed_paper_and_keeps_ink() {
+    let img = image::DynamicImage::ImageRgb8(photographed_signature(240, 80));
+    let out = pdf_engine::remove_signature_background(&img, 0.5);
+    for x in [2, 120, 237] {
+        assert_eq!(out.get_pixel(x, 5).0[3], 0, "paper at x={x} must be transparent");
+        let ink = out.get_pixel(x, 40).0;
+        assert_eq!(ink[3], 255, "ink at x={x} must stay opaque");
+        assert!(ink[2] > ink[0] && ink[0] < 60, "ink at x={x} must keep its colour: {ink:?}");
+    }
+}
+
+#[test]
+fn sign_with_remove_background_adds_soft_mask_to_opaque_photo() {
+    let dir = TempDirGuard::new("sign_remove_bg");
+    let src = dir.join("complex.pdf");
+    let sig = dir.join("sig.jpg");
+    build_complex_synthetic_pdf(&src);
+    photographed_signature(120, 40).save(&sig).unwrap();
+
+    let smask_of = |remove_bg: Option<f32>, name: &str| {
+        let out = dir.join(name);
+        pdf_engine::sign_pdf_cancellable(&src, &sig, &out, 1, 0.5, 0.5, 120.0, remove_bg, None)
+            .unwrap();
+        let doc = Document::load(&out).unwrap();
+        let res = page_resources_merged(&doc, doc.get_pages()[&1]);
+        let id = res.get(b"XObject").unwrap().as_dict().unwrap().get(b"SigImg").unwrap();
+        let stream = doc.get_object(id.as_reference().unwrap()).unwrap().as_stream().unwrap();
+        stream.dict.has(b"SMask")
+    };
+    assert!(!smask_of(None, "plain.pdf"), "an opaque JPEG is stamped as-is by default");
+    assert!(smask_of(Some(0.5), "clean.pdf"), "removed background must become transparent");
+}
+
 #[test]
 fn m4_tool_15_and_16_protect_and_unlock_roundtrip_without_bloat() {
     let dir = TempDirGuard::new("t15_16_sec");

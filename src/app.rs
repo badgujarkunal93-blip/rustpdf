@@ -15,6 +15,8 @@ use std::time::{Instant, SystemTime};
 
 const LAZY_CACHE_LIMIT: usize = 120;
 const LAZY_MAX_INFLIGHT: usize = 4;
+/// Longest edge (px) of the decoded signature kept for on-screen previews.
+const SIG_PREVIEW_MAX_PX: u32 = 768;
 
 /// Flatten a tree of Bookmarks into a flat list of (title, page) tuples for editing.
 fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
@@ -668,6 +670,13 @@ pub struct RustPdfApp {
     sig_x_pct: f32,
     sig_y_pct: f32,
     sig_width_pt: f32,
+    sig_remove_bg: bool,
+    sig_bg_strength: f32,
+    /// Downscaled, orientation-corrected copy of `sig_image` used for on-screen previews.
+    sig_preview_src: Option<Arc<image::DynamicImage>>,
+    sig_preview_tex: Option<((bool, u32), egui::TextureHandle)>,
+    sig_load_rx: Option<mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>>,
+    sig_scroll_to_page: bool,
 
     // Crop
     crop_top: f32,
@@ -832,6 +841,12 @@ impl Default for RustPdfApp {
             sig_x_pct: 0.72,
             sig_y_pct: 0.14,
             sig_width_pt: 140.0,
+            sig_remove_bg: false,
+            sig_bg_strength: 0.5,
+            sig_preview_src: None,
+            sig_preview_tex: None,
+            sig_load_rx: None,
+            sig_scroll_to_page: false,
             crop_top: 20.0,
             crop_right: 20.0,
             crop_bottom: 20.0,
@@ -1309,6 +1324,97 @@ impl RustPdfApp {
         });
     }
 
+    fn set_sig_image(&mut self, path: PathBuf) {
+        self.sig_aspect = Self::compute_image_aspect(&path);
+        self.sig_preview_src = None;
+        self.sig_preview_tex = None;
+        let (tx, rx) = mpsc::channel();
+        let p = path.clone();
+        Self::thumb_pool().spawn(move || {
+            let res = pdf_engine::load_image_with_exif_orientation(&p)
+                .map(|img| {
+                    if img.width().max(img.height()) > SIG_PREVIEW_MAX_PX {
+                        img.thumbnail(SIG_PREVIEW_MAX_PX, SIG_PREVIEW_MAX_PX)
+                    } else {
+                        img
+                    }
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send((p, res));
+        });
+        self.sig_load_rx = Some(rx);
+        self.sig_image = Some(path);
+    }
+
+    fn clear_sig_image(&mut self) {
+        self.sig_image = None;
+        self.sig_aspect = None;
+        self.sig_preview_src = None;
+        self.sig_preview_tex = None;
+        self.sig_load_rx = None;
+    }
+
+    fn poll_sig_preview(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.sig_load_rx else {
+            return;
+        };
+        let (path, res) = match rx.try_recv() {
+            Ok(msg) => msg,
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint();
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.sig_load_rx = None;
+                return;
+            }
+        };
+        self.sig_load_rx = None;
+        if self.sig_image.as_ref() != Some(&path) {
+            return;
+        }
+        match res {
+            Ok(img) => {
+                // Images that already carry transparency are usually clean cut-outs.
+                self.sig_remove_bg = !img.color().has_alpha();
+                self.sig_aspect = Some(img.height() as f32 / img.width().max(1) as f32);
+                self.sig_preview_src = Some(Arc::new(img));
+                self.sig_preview_tex = None;
+            }
+            Err(err) => {
+                self.status =
+                    StatusMessage::Error(format!("Could not read the signature image: {err}"));
+            }
+        }
+    }
+
+    /// Texture of the signature as it will be stamped (with background removal applied).
+    fn sig_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        let src = self.sig_preview_src.clone()?;
+        let key = (
+            self.sig_remove_bg,
+            (self.sig_bg_strength.clamp(0.0, 1.0) * 100.0).round() as u32,
+        );
+        if let Some((k, tex)) = &self.sig_preview_tex {
+            if *k == key {
+                return Some(tex.clone());
+            }
+        }
+        let rgba = if key.0 {
+            pdf_engine::remove_signature_background(&src, key.1 as f32 / 100.0)
+        } else {
+            src.to_rgba8()
+        };
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let tex = ctx.load_texture(
+            "sign_preview_image",
+            egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
+            egui::TextureOptions::LINEAR,
+        );
+        self.sig_preview_tex = Some((key, tex.clone()));
+        Some(tex)
+    }
+
     fn default_output_name(&self, suffix: &str) -> String {
         let stem = self
             .single_pdf
@@ -1663,6 +1769,8 @@ impl RustPdfApp {
     }
 
     fn poll_background(&mut self, ctx: &egui::Context) {
+        self.poll_sig_preview(ctx);
+
         // Poll optional global quick-open hotkey (Alt+Space / Ctrl+Alt+P)
         let mut hotkey_fired = false;
         if let Some(rx) = &self.hotkey_rx {
@@ -2104,8 +2212,7 @@ impl RustPdfApp {
                 self.compare_report = None;
             }
             DialogResult::File(DialogTarget::SignImage, Some(f)) => {
-                self.sig_aspect = Self::compute_image_aspect(&f);
-                self.sig_image = Some(f);
+                self.set_sig_image(f);
             }
 
             DialogResult::File(DialogTarget::SaveMerge, Some(raw_out)) => {
@@ -2517,6 +2624,7 @@ impl RustPdfApp {
                         self.sig_y_pct,
                         self.sig_width_pt,
                     );
+                    let remove_bg = self.sig_remove_bg.then_some(self.sig_bg_strength);
                     let out_work = out.clone();
                     self.run_async("Signing PDF...", Some(out), move |cancel| {
                         pdf_engine::sign_pdf_cancellable(
@@ -2527,6 +2635,7 @@ impl RustPdfApp {
                             xp,
                             yp,
                             wp,
+                            remove_bg,
                             Some(&cancel),
                         )
                         .map(|_| format!("Signed PDF -> {}", out_work.display()))
@@ -2949,8 +3058,7 @@ impl RustPdfApp {
             }
             Tool::Sign => {
                 if let Some(img) = imgs.into_iter().next() {
-                    self.sig_aspect = Self::compute_image_aspect(&img);
-                    self.sig_image = Some(img);
+                    self.set_sig_image(img);
                 } else if let Some(p) = pdfs.into_iter().next() {
                     self.load_single_pdf(p);
                 } else {
@@ -4745,6 +4853,15 @@ impl RustPdfApp {
             let sig_aspect = self.sig_aspect;
             let sig_x = self.sig_x_pct;
             let sig_y = self.sig_y_pct;
+            let sig_tex = if active_tool == Tool::Sign && self.sig_image.is_some() {
+                self.sig_texture(ui.ctx())
+            } else {
+                None
+            };
+            let sig_has_image = self.sig_image.is_some();
+            let sig_scroll = std::mem::take(&mut self.sig_scroll_to_page);
+            // (page, x_pct, y_pct, width_pt) chosen by clicking/dragging in the preview.
+            let mut sig_update: Option<(u32, f32, f32, f32)> = None;
             let mut clicked_display_idx: Option<usize> = None;
 
             egui::ScrollArea::both()
@@ -5124,32 +5241,142 @@ impl RustPdfApp {
                                     StrokeKind::Middle,
                                 );
                             }
-                            Tool::Sign if sig_page as usize == *orig_page_1based => {
-                                let px_per_pt = page_rect.width() / pw.max(1.0);
-                                let sw = (sig_w_pt * px_per_pt).clamp(24.0, page_rect.width());
+                            Tool::Sign if sig_has_image => {
+                                let page_no = *orig_page_1based as u32;
+                                let sx = page_rect.width() / pw.max(1.0);
+                                let sy = page_rect.height() / ph.max(1.0);
                                 let aspect = sig_aspect.unwrap_or(0.35);
-                                let sh = (sw * aspect).clamp(12.0, page_rect.height());
-                                let sx = page_rect.left()
-                                    + (page_rect.width() - sw) * sig_x.clamp(0.0, 1.0);
-                                let sy = page_rect.bottom()
-                                    - sh
-                                    - (page_rect.height() - sh) * sig_y.clamp(0.0, 1.0);
-                                let srect =
-                                    Rect::from_min_size(Pos2::new(sx, sy), Vec2::new(sw, sh));
-                                ui.painter().rect(
-                                    srect,
-                                    3.0,
-                                    t.accent_soft.linear_multiply(0.9),
-                                    Stroke::new(1.5_f32, t.accent),
-                                    StrokeKind::Middle,
-                                );
-                                ui.painter().text(
-                                    srect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "SIGNATURE",
-                                    theme::font_micro(),
-                                    t.accent,
-                                );
+                                let place = |w_pt: f32, x: f32, y: f32| {
+                                    pdf_engine::signature_placement(pw, ph, aspect, w_pt, x, y)
+                                };
+                                // Convert a top-left corner on screen into stored fractions.
+                                let to_pcts = |min: Pos2, dw: f32, dh: f32| {
+                                    let left = (min.x - page_rect.left()) / sx;
+                                    let bottom = (page_rect.bottom() - min.y) / sy - dh;
+                                    let frac = |v: f32, free: f32| {
+                                        if free > 0.5 { (v / free).clamp(0.0, 1.0) } else { 0.0 }
+                                    };
+                                    (frac(left, pw - dw), frac(bottom, ph - dh))
+                                };
+
+                                if resp.clicked() {
+                                    if let Some(pos) = resp.interact_pointer_pos() {
+                                        let (_, _, dw, dh) = place(sig_w_pt, 0.0, 0.0);
+                                        let min = pos - Vec2::new(dw * sx, dh * sy) * 0.5;
+                                        let (x, y) = to_pcts(min, dw, dh);
+                                        sig_update = Some((page_no, x, y, dw));
+                                    }
+                                } else if resp.hovered() && page_no != sig_page {
+                                    resp.clone().on_hover_text("Click to move the signature here");
+                                }
+
+                                if page_no == sig_page {
+                                    if sig_scroll {
+                                        ui.scroll_to_rect(outer_rect, Some(Align::Center));
+                                    }
+                                    let (x, y, dw, dh) = place(sig_w_pt, sig_x, sig_y);
+                                    let srect = Rect::from_min_max(
+                                        Pos2::new(
+                                            page_rect.left() + x * sx,
+                                            page_rect.bottom() - (y + dh) * sy,
+                                        ),
+                                        Pos2::new(
+                                            page_rect.left() + (x + dw) * sx,
+                                            page_rect.bottom() - y * sy,
+                                        ),
+                                    );
+                                    let body_id = ui.id().with(("sig_body", page_no));
+                                    let body =
+                                        ui.interact(srect, body_id, Sense::click_and_drag());
+                                    let handle_rect =
+                                        Rect::from_center_size(srect.right_bottom(), Vec2::splat(14.0));
+                                    let handle = ui.interact(
+                                        handle_rect,
+                                        ui.id().with(("sig_handle", page_no)),
+                                        Sense::drag(),
+                                    );
+
+                                    if body.drag_started() {
+                                        if let Some(p) = body.interact_pointer_pos() {
+                                            let grab = p - srect.min;
+                                            ui.data_mut(|d| d.insert_temp(body_id, grab));
+                                        }
+                                    }
+                                    if body.dragged() {
+                                        let grab = ui.data(|d| d.get_temp::<Vec2>(body_id));
+                                        if let (Some(p), Some(grab)) =
+                                            (body.interact_pointer_pos(), grab)
+                                        {
+                                            let (x, y) = to_pcts(p - grab, dw, dh);
+                                            sig_update = Some((page_no, x, y, dw));
+                                        }
+                                    }
+                                    if handle.dragged() {
+                                        if let Some(p) = handle.interact_pointer_pos() {
+                                            // Resize from the corner while the top-left stays put.
+                                            let by_x = (p.x - srect.left()) / sx;
+                                            let by_y = (p.y - srect.top()) / sy / aspect;
+                                            let (_, _, nw, nh) = place(by_x.max(by_y), 0.0, 0.0);
+                                            let (x, y) = to_pcts(srect.min, nw, nh);
+                                            sig_update = Some((page_no, x, y, nw));
+                                        }
+                                    }
+
+                                    let active = body.hovered()
+                                        || body.dragged()
+                                        || handle.hovered()
+                                        || handle.dragged();
+                                    if handle.hovered() || handle.dragged() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                                    } else if body.dragged() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                    } else if body.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                    }
+
+                                    let painter = ui.painter().with_clip_rect(page_rect);
+                                    if let Some(tex) = &sig_tex {
+                                        painter.image(
+                                            tex.id(),
+                                            srect,
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            Color32::WHITE,
+                                        );
+                                    } else {
+                                        painter.rect_filled(
+                                            srect,
+                                            3.0,
+                                            t.accent_soft.linear_multiply(0.9),
+                                        );
+                                        painter.text(
+                                            srect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "Loading…",
+                                            theme::font_micro(),
+                                            t.accent,
+                                        );
+                                    }
+                                    painter.rect_stroke(
+                                        srect,
+                                        2.0,
+                                        Stroke::new(
+                                            if active { 1.5_f32 } else { 1.0_f32 },
+                                            if active { t.accent } else { t.accent.gamma_multiply(0.55) },
+                                        ),
+                                        StrokeKind::Outside,
+                                    );
+                                    painter.circle(
+                                        srect.right_bottom(),
+                                        if active { 5.5 } else { 4.5 },
+                                        t.accent,
+                                        Stroke::new(1.5_f32, Color32::WHITE),
+                                    );
+                                    if !body.dragged() && !handle.dragged() {
+                                        body.on_hover_text(
+                                            "Drag to move · drag the corner dot to resize",
+                                        );
+                                    }
+                                }
                             }
                             _ => {}
                         }
@@ -5159,6 +5386,12 @@ impl RustPdfApp {
 
             if let Some(d_idx) = clicked_display_idx {
                 self.preview_page_idx = d_idx;
+            }
+            if let Some((page, x, y, w)) = sig_update {
+                self.sig_page = page;
+                self.sig_x_pct = x;
+                self.sig_y_pct = y;
+                self.sig_width_pt = w;
             }
         });
 
@@ -7472,7 +7705,7 @@ impl RustPdfApp {
             ui,
             IconKind::Sign,
             "Sign PDF",
-            "Stamp a signature image onto a chosen page.",
+            "Place a signature image on a page.",
         );
         ui.add_space(SP_12);
         self.studio_split(
@@ -7503,8 +7736,7 @@ impl RustPdfApp {
                             ));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui_kit::ghost_button(ui, "Clear", false, true).clicked() {
-                                    this.sig_image = None;
-                                    this.sig_aspect = None;
+                                    this.clear_sig_image();
                                 }
                                 if ui_kit::secondary_button(ui, "Change", true).clicked() {
                                     this.pick_sign_image_async();
@@ -7512,22 +7744,83 @@ impl RustPdfApp {
                             });
                         });
                         ui.add_space(SP_8);
+                        if let Some(tex) = this.sig_texture(ui.ctx()) {
+                            let [tw, th] = tex.size();
+                            let avail = ui.available_width();
+                            let scale = (avail / tw.max(1) as f32).min(96.0 / th.max(1) as f32);
+                            let size = Vec2::new(tw as f32 * scale, th as f32 * scale);
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(avail, size.y + SP_8),
+                                Sense::hover(),
+                            );
+                            let img_rect = Rect::from_center_size(rect.center(), size);
+                            Self::paint_checkerboard(ui.painter(), img_rect);
+                            ui.painter().image(
+                                tex.id(),
+                                img_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else if this.sig_load_rx.is_some() {
+                            ui.label(theme::type_caption("Loading signature…", t));
+                        }
+                        ui.add_space(SP_8);
+                        ui.horizontal(|ui| {
+                            ui_kit::toggle_switch(ui, &mut this.sig_remove_bg, true);
+                            ui.label("Remove background");
+                        });
+                        if this.sig_remove_bg {
+                            ui.add(
+                                egui::Slider::new(&mut this.sig_bg_strength, 0.0..=1.0)
+                                    .text("Strength")
+                                    .show_value(false),
+                            )
+                            .on_hover_text(
+                                "Raise if paper or shadows remain; lower if faint strokes disappear.",
+                            );
+                        }
+                        ui.add_space(SP_12);
+                        ui.label(theme::type_caption(
+                            "Drag the signature on the preview to move it, or drag its corner \
+                             to resize. Click another page to move it there.",
+                            t,
+                        ));
+                        ui.add_space(SP_8);
                     }
+                    let page_sizes = this
+                        .single_info
+                        .as_ref()
+                        .map(|i| i.page_sizes_pt.clone())
+                        .unwrap_or_default();
                     let max_sig_page = this
                         .single_info
                         .as_ref()
                         .map(|i| i.page_count.max(1) as u32)
                         .unwrap_or(1);
                     this.sig_page = this.sig_page.clamp(1, max_sig_page);
+                    ui.horizontal(|ui| {
+                        ui.label("Page");
+                        let resp = ui.add(
+                            egui::DragValue::new(&mut this.sig_page)
+                                .range(1..=max_sig_page)
+                                .speed(0.1),
+                        );
+                        ui.label(theme::type_caption(format!("of {}", max_sig_page), t));
+                        if resp.changed() {
+                            this.sig_scroll_to_page = true;
+                        }
+                    });
+                    let page_w = page_sizes
+                        .get(this.sig_page as usize - 1)
+                        .map(|&(pw, _)| pw)
+                        .unwrap_or(595.28);
                     ui.add(
-                        egui::Slider::new(&mut this.sig_page, 1..=max_sig_page).text("Target Page"),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut this.sig_x_pct, 0.0..=1.0).text("Horizontal Pos"),
-                    );
-                    ui.add(egui::Slider::new(&mut this.sig_y_pct, 0.0..=1.0).text("Vertical Pos"));
-                    ui.add(
-                        egui::Slider::new(&mut this.sig_width_pt, 40.0..=320.0).text("Width (pt)"),
+                        egui::Slider::new(
+                            &mut this.sig_width_pt,
+                            pdf_engine::SIGNATURE_MIN_WIDTH_PT..=page_w.max(40.0),
+                        )
+                        .text("Width (pt)")
+                        .fixed_decimals(0),
                     );
                     ui.add_space(SP_16);
                     let can_go = this.single_pdf.is_some() && this.sig_image.is_some();
@@ -7541,6 +7834,27 @@ impl RustPdfApp {
                 });
             },
         );
+    }
+
+    /// Light/dark checks that show which parts of an image are transparent.
+    fn paint_checkerboard(painter: &egui::Painter, rect: Rect) {
+        const CELL: f32 = 8.0;
+        painter.rect_filled(rect, 0.0, Color32::from_gray(250));
+        let painter = painter.with_clip_rect(rect);
+        let (cols, rows) = (
+            (rect.width() / CELL).ceil() as usize,
+            (rect.height() / CELL).ceil() as usize,
+        );
+        for r in 0..rows {
+            for c in (r % 2..cols).step_by(2) {
+                let min = rect.min + Vec2::new(c as f32 * CELL, r as f32 * CELL);
+                painter.rect_filled(
+                    Rect::from_min_size(min, Vec2::splat(CELL)),
+                    0.0,
+                    Color32::from_gray(222),
+                );
+            }
+        }
     }
 
     fn ui_crop(&mut self, ui: &mut egui::Ui) {
