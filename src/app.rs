@@ -15,6 +15,15 @@ use std::time::{Instant, SystemTime};
 
 const LAZY_CACHE_LIMIT: usize = 120;
 const LAZY_MAX_INFLIGHT: usize = 4;
+
+/// Widget IDs of the draggable signature and its resize handle on a 1-based page.
+fn sig_body_id(page: u32) -> egui::Id {
+    egui::Id::new(("sign_signature_body", page))
+}
+
+fn sig_handle_id(page: u32) -> egui::Id {
+    egui::Id::new(("sign_signature_handle", page))
+}
 /// Longest edge (px) of the on-screen signature preview texture.
 const SIG_PREVIEW_MAX_PX: u32 = 768;
 
@@ -5308,14 +5317,18 @@ impl RustPdfApp {
                                 let place = |w_pt: f32, x: f32, y: f32| {
                                     pdf_engine::signature_placement(pw, ph, aspect, w_pt, x, y)
                                 };
-                                // Convert a top-left corner on screen into stored fractions.
-                                let to_pcts = |min: Pos2, dw: f32, dh: f32| {
-                                    let left = (min.x - page_rect.left()) / sx;
-                                    let bottom = (page_rect.bottom() - min.y) / sy - dh;
+                                // Convert a bottom-left corner in pt into stored fractions.
+                                let pt_to_pcts = |left: f32, bottom: f32, dw: f32, dh: f32| {
                                     let frac = |v: f32, free: f32| {
                                         if free > 0.5 { (v / free).clamp(0.0, 1.0) } else { 0.0 }
                                     };
                                     (frac(left, pw - dw), frac(bottom, ph - dh))
+                                };
+                                // Convert a top-left corner on screen into stored fractions.
+                                let to_pcts = |min: Pos2, dw: f32, dh: f32| {
+                                    let left = (min.x - page_rect.left()) / sx;
+                                    let bottom = (page_rect.bottom() - min.y) / sy - dh;
+                                    pt_to_pcts(left, bottom, dw, dh)
                                 };
 
                                 if resp.clicked() {
@@ -5344,17 +5357,17 @@ impl RustPdfApp {
                                             page_rect.bottom() - y * sy,
                                         ),
                                     );
-                                    let body_id = ui.id().with(("sig_body", page_no));
+                                    let body_id = sig_body_id(page_no);
                                     let body =
                                         ui.interact(srect, body_id, Sense::click_and_drag());
                                     let handle_rect =
                                         Rect::from_center_size(srect.right_bottom(), Vec2::splat(14.0));
-                                    let handle = ui.interact(
-                                        handle_rect,
-                                        ui.id().with(("sig_handle", page_no)),
-                                        Sense::drag(),
-                                    );
+                                    let handle =
+                                        ui.interact(handle_rect, sig_handle_id(page_no), Sense::drag());
 
+                                    if body.clicked() || body.drag_started() {
+                                        body.request_focus();
+                                    }
                                     if body.drag_started() {
                                         if let Some(p) = body.interact_pointer_pos() {
                                             let grab = p - srect.min;
@@ -5372,16 +5385,59 @@ impl RustPdfApp {
                                     }
                                     if handle.dragged() {
                                         if let Some(p) = handle.interact_pointer_pos() {
-                                            // Resize from the corner while the top-left stays put.
+                                            // Resize from the corner while the top-left stays put,
+                                            // limited to the room right of and below that corner.
                                             let by_x = (p.x - srect.left()) / sx;
                                             let by_y = (p.y - srect.top()) / sy / aspect;
-                                            let (_, _, nw, nh) = place(by_x.max(by_y), 0.0, 0.0);
+                                            let room = (pw - x).min((y + dh) / aspect);
+                                            let (_, _, nw, nh) =
+                                                place(by_x.max(by_y).min(room), 0.0, 0.0);
                                             let (x, y) = to_pcts(srect.min, nw, nh);
                                             sig_update = Some((page_no, x, y, nw));
                                         }
                                     }
 
-                                    let active = body.hovered()
+                                    // Arrow keys nudge the focused signature (Shift: larger steps).
+                                    let focused = body.has_focus();
+                                    if focused {
+                                        ui.memory_mut(|m| {
+                                            m.set_focus_lock_filter(
+                                                body_id,
+                                                egui::EventFilter {
+                                                    horizontal_arrows: true,
+                                                    vertical_arrows: true,
+                                                    ..Default::default()
+                                                },
+                                            )
+                                        });
+                                        let (ddx, ddy, step) = ui.input(|i| {
+                                            let n = |k| i.num_presses(k) as f32;
+                                            (
+                                                n(egui::Key::ArrowRight) - n(egui::Key::ArrowLeft),
+                                                n(egui::Key::ArrowUp) - n(egui::Key::ArrowDown),
+                                                if i.modifiers.shift { 10.0 } else { 1.0 },
+                                            )
+                                        });
+                                        if ddx != 0.0 || ddy != 0.0 {
+                                            let (x, y) = pt_to_pcts(
+                                                x + ddx * step,
+                                                y + ddy * step,
+                                                dw,
+                                                dh,
+                                            );
+                                            sig_update = Some((page_no, x, y, dw));
+                                        }
+                                    }
+                                    body.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Other,
+                                            true,
+                                            "Signature. Arrow keys move it; Shift moves further.",
+                                        )
+                                    });
+
+                                    let active = focused
+                                        || body.hovered()
                                         || body.dragged()
                                         || handle.hovered()
                                         || handle.dragged();
@@ -5430,9 +5486,18 @@ impl RustPdfApp {
                                         t.accent,
                                         Stroke::new(1.5_f32, Color32::WHITE),
                                     );
+                                    if focused {
+                                        painter.rect_stroke(
+                                            srect.expand(3.0),
+                                            3.0,
+                                            t.focus_ring(),
+                                            StrokeKind::Outside,
+                                        );
+                                    }
                                     if !body.dragged() && !handle.dragged() {
                                         body.on_hover_text(
-                                            "Drag to move · drag the corner dot to resize",
+                                            "Drag to move · drag the corner dot to resize · \
+                                             arrow keys nudge",
                                         );
                                     }
                                 }
@@ -7841,7 +7906,8 @@ impl RustPdfApp {
                         ui.add_space(SP_12);
                         ui.label(theme::type_caption(
                             "Drag the signature on the preview to move it, or drag its corner \
-                             to resize. Click another page to move it there.",
+                             to resize. Click another page to move it there. With the \
+                             signature selected, arrow keys nudge it.",
                             t,
                         ));
                         ui.add_space(SP_8);
@@ -9828,6 +9894,128 @@ fn tool_layouts_fit_workspace() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[cfg(test)]
+fn sign_ui_app(x_pct: f32, y_pct: f32) -> RustPdfApp {
+    RustPdfApp {
+        active_tool: Tool::Sign,
+        single_pdf: Some(PathBuf::from("contract.pdf")),
+        single_info: Some(PdfInfo {
+            page_count: 1,
+            file_size_bytes: 1000,
+            version: "1.7".into(),
+            is_encrypted: false,
+            metadata: Default::default(),
+            bookmarks: vec![],
+            page_sizes_pt: vec![(612.0, 792.0)],
+        }),
+        sig_image: Some(PathBuf::from("signature.png")),
+        sig_aspect: Some(0.5),
+        sig_x_pct: x_pct,
+        sig_y_pct: y_pct,
+        sig_width_pt: 140.0,
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+fn sign_ui_frame(
+    ctx: &egui::Context,
+    app: &mut RustPdfApp,
+    time: &mut f64,
+    modifiers: egui::Modifiers,
+    events: Vec<egui::Event>,
+) {
+    *time += 0.05;
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 1400.0))),
+        time: Some(*time),
+        modifiers,
+        events,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| {
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ctx, |ui| app.tool_content(ui));
+    });
+}
+
+#[cfg(test)]
+fn sign_ui_pointer(pos: Pos2, pressed: bool) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+#[cfg(test)]
+#[test]
+fn sign_signature_moves_with_arrow_keys_once_focused() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut app = sign_ui_app(0.5, 0.5);
+    let (mut t, none) = (0.0, egui::Modifiers::NONE);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let c = ctx.read_response(sig_body_id(1)).expect("signature drawn").rect.center();
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(c, true));
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(c, false));
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    assert!(ctx.memory(|m| m.has_focus(sig_body_id(1))), "clicking focuses the signature");
+
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let (x0, y0) = (app.sig_x_pct, app.sig_y_pct);
+    for _ in 0..2 {
+        sign_ui_frame(&ctx, &mut app, &mut t, none, vec![key(egui::Key::ArrowLeft, none)]);
+    }
+    let shift = egui::Modifiers::SHIFT;
+    sign_ui_frame(&ctx, &mut app, &mut t, shift, vec![key(egui::Key::ArrowUp, shift)]);
+
+    // 612x792 pt page with a 140x70 pt signature leaves 472 x 722 pt of free space.
+    assert!(((x0 - app.sig_x_pct) * 472.0 - 2.0).abs() < 0.01, "two 1 pt steps left");
+    assert!(((app.sig_y_pct - y0) * 722.0 - 10.0).abs() < 0.01, "one 10 pt step up");
+    assert!(ctx.memory(|m| m.has_focus(sig_body_id(1))), "arrows must not move focus away");
+}
+
+#[cfg(test)]
+#[test]
+fn sign_resize_at_page_edge_keeps_top_left_corner() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    // Flush against the right edge, so there is no room to grow.
+    let mut app = sign_ui_app(1.0, 0.5);
+    let (mut t, none) = (0.0, egui::Modifiers::NONE);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let corner = |app: &RustPdfApp| {
+        let (x, y, w, h) = pdf_engine::signature_placement(
+            612.0, 792.0, 0.5, app.sig_width_pt, app.sig_x_pct, app.sig_y_pct,
+        );
+        (x, y + h, w)
+    };
+    let (left0, top0, w0) = corner(&app);
+    let h = ctx.read_response(sig_handle_id(1)).expect("handle drawn").rect.center();
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(h, true));
+    for step in 1..=6 {
+        let p = h + Vec2::splat(40.0 * step as f32);
+        sign_ui_frame(&ctx, &mut app, &mut t, none, vec![egui::Event::PointerMoved(p)]);
+    }
+    sign_ui_frame(&ctx, &mut app, &mut t, none, sign_ui_pointer(h + Vec2::splat(240.0), false));
+
+    let (left, top, w) = corner(&app);
+    assert!((left - left0).abs() < 0.5 && (top - top0).abs() < 0.5, "corner moved");
+    assert!(w <= w0 + 0.01, "no room to grow past the page edge, got {w}");
 }
 
 #[cfg(test)]
