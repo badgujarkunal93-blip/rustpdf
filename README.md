@@ -16,10 +16,10 @@
 | Platform | Get RustPDF | Other options |
 | :--- | :--- | :--- |
 | Windows x64 | [**Install v0.3.3**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Standalone-x64.exe) |
-| Android 8+ | [**Universal APK v0.6.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.0/RustPDF-0.6.0-universal.apk) | [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.0/android/README.md) |
+| Android 8+ | [**Universal APK v0.6.1**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/RustPDF-0.6.1-universal.apk) | [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.1/android/README.md) |
 | Ubuntu 24.04 x64 | [**Linux archive v0.2.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | [Setup instructions](#linux-setup) |
 
-**New in [Android 0.6.0](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.6.0)** — Reopen a recent PDF at your last page and zoom level. Drag the edge handle to preview pages, then release to jump. Swipe a recent entry away or clear the list and tap Undo to restore it. Your original files stay in place.
+**[Android 0.6.1](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.6.1)** adds an optional GitHub star prompt. You can also open **Home → Star RustPDF on GitHub** at any time. A reminder is scheduled only if you ask for it.
 
 <details>
 <summary>Installation notes, SHA-256 checksums and release history</summary>
@@ -35,7 +35,7 @@ Run the following command, extract the archive and launch `./rustpdf` from the e
 sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
 ```
 
-Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.0/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
+Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
 
 </details>
 

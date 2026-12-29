@@ -374,6 +374,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ScrollView target=scroll;
         target.post(()->target.scrollTo(0,y));
         if(available!=null)root.post(this::offerRelease);
+        else if(tab==0 && StarReminder.due(preferences))root.post(this::offerStar);
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
@@ -461,6 +462,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         space(body,10);
         for (Tool t:new Tool[]{Tool.ORGANIZE,Tool.RENDER,Tool.NUMBERS,Tool.WATERMARK}) entry(body,t,false);
         menuRow(body,R.drawable.ic_settings,"Default PDF viewer",this::defaultViewer);
+        menuRow(body,R.drawable.ic_star,"Star RustPDF on GitHub",this::openRepository);
     }
 
     private void recentDocuments(LinearLayout recent) {
@@ -1165,6 +1167,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private View success;
     private void savedCopy() {
+        StarReminder.recordUse(preferences);
         FrameLayout host=findViewById(android.R.id.content);
         if(success!=null)host.removeView(success);
         LinearLayout message=row();
@@ -1262,6 +1265,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 else failure.setPositiveButton("Retry",(d,i)->read(file,initial));
                 failure.show();
                 return;
+            }
+            if(tool==Tool.VIEW && readerUri!=null && !file.equals(countedFile)) {
+                countedFile=file;
+                StarReminder.recordUse(preferences);
             }
             if(tool==Tool.VIEW)reading=history.remember(readerUri,names.get(files.indexOf(file)),total,bitmap);
             viewer(file,bitmap,total,reading!=null?reading.page:Math.max(0,Math.min(total-1,initial)));
@@ -1461,6 +1468,50 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private boolean checkingRelease;
     private ReleaseCheck.Update available;
+
+    private File countedFile;
+    private final androidx.activity.result.ActivityResultLauncher<String> notificationPermission=
+            registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                    granted->finishReminder(granted));
+
+    private void openRepository() {
+        try {
+            startActivity(StarReminder.repository());
+            StarReminder.dismiss(this);
+        } catch(ActivityNotFoundException e) {
+            error("Open github.com/badgujarkunal93-blip/rustpdf in a browser.");
+        }
+    }
+
+    private void offerStar() {
+        if(!StarReminder.due(preferences) || isFinishing() || isDestroyed() || !hasWindowFocus()
+                || tool!=null || tab!=0 || running || sheet!=null || available!=null)return;
+        StarReminder.dismiss(this);
+        LinearLayout content=introCard();
+        Dialog prompt=sheet;
+        prompt.setCancelable(true);
+        prompt.setCanceledOnTouchOutside(true);
+        gap(content);
+        content.addView(icon(R.drawable.ic_star,ACCENT,36),dp(44),dp(44));
+        space(content,12);
+        content.addView(centered("Finding RustPDF useful?",21,INK,true));
+        gap(content);
+        content.addView(centered("A star on GitHub helps others discover RustPDF. Open the project and tap Star if you would like to support it.",15,MUTED,false));
+        space(content,16);
+        content.addView(button("Open GitHub",true,()->{prompt.dismiss();openRepository();}));
+        content.addView(button("Remind me tomorrow",false,()->{
+            prompt.dismiss();
+            if(Build.VERSION.SDK_INT>=33)
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS);
+            else finishReminder(true);
+        }));
+        content.addView(button("No thanks",false,prompt::dismiss));
+    }
+
+    private void finishReminder(boolean granted) {
+        boolean scheduled=granted && StarReminder.schedule(this);
+        Toast.makeText(this,scheduled?"One reminder scheduled for tomorrow":"No notification scheduled",Toast.LENGTH_SHORT).show();
+    }
 
     private void checkRelease() {
         long elapsed=System.currentTimeMillis()-preferences.getLong("release_checked",0);
