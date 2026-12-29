@@ -1,42 +1,56 @@
-<div align="center">
-  <img src="docs/images/rustpdf.png" alt="" width="76">
-  <h1>RustPDF</h1>
-  <p><strong>Offline PDF tools for Android, Windows and Linux.</strong> Built in Rust and released under the MIT license.</p>
-  <p>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.5/RustPDF-0.5.5-universal.apk"><img alt="Download for Android" src="https://img.shields.io/badge/Android-v0.5.5-147c70?style=for-the-badge"></a>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Setup-x64.exe"><img alt="Download for Windows x64" src="https://img.shields.io/badge/Download-Windows_x64-5146db?style=for-the-badge"></a>
-    <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/v0.3.3"><img alt="Release notes" src="https://img.shields.io/badge/Release_notes-v0.3.3-147c70?style=for-the-badge"></a>
-  </p>
-  <p><a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> · <a href="#download">Downloads</a> · <a href="#features">Tool directory</a> · <a href="#contributing">Contribute</a></p>
-</div>
+![RustPDF — Offline PDF toolkit. Your files stay on your device.](docs/images/readme.svg)
 
-[![RustPDF v0.2.0 organizer showing original page 3 moved to position 2, a large preview, Zoom in, Save and Save as copy](docs/images/organize.png)](docs/images/organize.png)
+<p align="center">
+  <a href="#download"><strong>Download</strong></a> ·
+  <a href="#inside-rustpdf">Screenshots</a> ·
+  <a href="#features">30 tools</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-Open a PDF, drag pages into order, then compress the result for email. RustPDF processes documents on your device. You can work offline without an account.
+**RustPDF** lets you read, rearrange and export PDFs offline on Windows, Android and Linux. Drag a misplaced scan back into order, merge it with another file and shrink the result for email. You can do it all without an account or an upload.
 
 ## Download
 
-| Download | Choose this for |
-| --- | --- |
-| [**Android v0.5.5 universal APK**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.5/RustPDF-0.5.5-universal.apk) | Android 8.0 or newer. Open the signed APK and confirm installation. [Release notes](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.5.5) · [SHA-256](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.5/SHA256SUMS.txt) |
-| [**Windows installer**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Setup-x64.exe) | Start Menu shortcuts and optional PDF integration |
-| [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-windows-x64-portable.zip) | A folder with the app, documentation and licenses |
-| [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Standalone-x64.exe) | Running the app directly without installing |
-| [Linux archive](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | Ubuntu 24.04 x64. Install `poppler-utils` and `libxkbcommon-x11-0`, extract the archive and run `./rustpdf`. |
+| Platform | Get RustPDF | Other options |
+| :--- | :--- | :--- |
+| Windows x64 | [**Install v0.3.3**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/RustPDF-0.3.3-Standalone-x64.exe) |
+| Android 8+ | [**Universal APK v0.5.5**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.5/RustPDF-0.5.5-universal.apk) | [Android guide](android/README.md) |
+| Ubuntu 24.04 x64 | [**Linux archive v0.2.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | [Setup instructions](#linux-setup) |
 
-The desktop binaries are unsigned. Windows may show a publisher warning. [Check Windows SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/SHA256SUMS.txt), [check Linux SHA-256 hashes](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt) or [view the latest release](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/v0.3.3).
+<details>
+<summary>Installation notes, SHA-256 checksums and release history</summary>
 
-## What's new in Windows v0.3.3
+- **Windows** — The installer adds Start Menu shortcuts and offers PDF integration. Choose the standalone executable to skip installation. The desktop binaries are unsigned, so Windows may show a publisher warning.
+- **Android** — Open the signed APK and confirm installation. The same package works on ARM and x86 devices.
 
-Find tools in four responsive grids and switch between softer light and dark themes from the toolbar. In Merge PDF, use the arrows to reorder files and set page ranges on each row. Organize PDFs now keeps the preview and save controls aligned as you resize the window.
+### Linux setup
 
-Open one PDF from Home to read it with a compact toolbar and sharper text. Use **Contents** for thumbnails and **Tools** to return to the tool library. In Organize, drag selected pages together or export them as PDF, PNG, JPEG or text. Exports protect the original PDF.
+Run the following command, extract the archive and launch `./rustpdf` from the extracted folder.
 
-RustPDF checks GitHub for new Windows releases at startup, at most once a day after a successful check. Disable checks in Settings under Privacy & About. PDF files stay on your device. Choose **I already gave a star** to hide the startup reminder permanently, or **Remind me later** to see it next launch.
+```sh
+sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
+```
 
-## Inside RustPDF v0.2.0
+Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.3/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.5.5/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
 
-The organizer above shows **Blue ridge** moved from page 3 to page 2. Zoom in to check the text, then choose **Save** to confirm replacing the original or **Save as copy** to keep both versions.
+</details>
+
+## Inside RustPDF
+
+[![Desktop organizer with Blue ridge moved from page 3 to page 2 and a full-page preview](docs/images/organize.png)](docs/images/organize.png)
+
+**Fix a scan without losing the original.** In this desktop example, *Blue ridge* started on page 3. Drag its thumbnail to the second slot, check the preview and choose **Save as copy**. Choose **Save** to confirm replacing the original.
+
+| Read on Android | Jump to a page | Find a tool |
+| :---: | :---: | :---: |
+| [![Android reader](android/screenshots/reader.png)](android/screenshots/reader.png) | [![Android page thumbnails](android/screenshots/pages.png)](android/screenshots/pages.png) | [![Android tool search](android/screenshots/tools.png)](android/screenshots/tools.png) |
+
+On Android, tap the page counter to jump straight to a page. Use the download arrow to extract pages or export images. When you return from a tool, the reader takes you back to your place.
+
+<details>
+<summary>More desktop screenshots · v0.2.0</summary>
 
 | View PDF | PDF to Images |
 | --- | --- |
@@ -48,12 +62,21 @@ The organizer above shows **Blue ridge** moved from page 3 to page 2. Zoom in to
 | [![Home with search and quick actions](docs/images/home.png)](docs/images/home.png) | [![PDF preview and compression controls](docs/images/compress.png)](docs/images/compress.png) |
 | Open a PDF or find a tool. | Choose a compression level or set a target size. |
 
-Press **Ctrl + K** to search tools. Hover over a tool and click the star to keep it in Favorites.
+</details>
 
 ## Features
 
+| What you need | How to do it |
+| :--- | :--- |
+| One PDF from several reports | In **Merge PDF**, reorder the files and enter a different page range for each one. |
+| A smaller email attachment | In **Compress PDF**, set a target size or adjust image quality and resolution. |
+| A figure for a presentation | Use **Extract PDF Images** for the embedded picture or **PDF to Images** for the whole page. |
+| A signature on a form | In **Sign PDF**, position a signature image on the page. This adds a visible mark, not a digital certificate. |
+
+On desktop, press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search tools. Star a tool to keep it in **Favorites**.
+
 <details>
-<summary><strong>Explore all 30 tools and batch processing</strong></summary>
+<summary><strong>All 30 tools and desktop batch processing</strong></summary>
 
 ### Organize & split
 
@@ -99,11 +122,21 @@ Press **Ctrl + K** to search tools. Hover over a tool and click the star to keep
 
 ### Batch tools
 
-Batch mode is available for supported operations, including compression, rotation, unlocking, metadata removal, and watermarking.
+Desktop batch mode is available for supported operations, including compression, rotation, unlocking, metadata removal, and watermarking.
 
 </details>
 
+## Privacy
+
+RustPDF processes PDFs locally. Windows and Android contact GitHub to check for updates. On Windows, turn off automatic checks in **Settings → Privacy & About**. On Android, choose local storage for offline work. A cloud provider in the file picker may use its own connection.
+
 ## Build from source
+
+[Android build guide](android/README.md#build-on-windows) · [Shared Rust PDF engine](src/pdf_engine.rs)
+
+<details>
+<summary>Windows x64 · build and package</summary>
+
 
 For Windows x64, install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload and a Windows SDK. Install [Rust via rustup](https://rustup.rs/) using the default MSVC toolchain. Then run these commands in PowerShell.
 
@@ -117,10 +150,9 @@ cargo build --release --locked
 
 If the executable has no icon, check the build warnings. `build.rs` looks for the Windows SDK resource compiler (`rc.exe`) first, then MinGW-w64's `windres.exe`. If neither is available, the build skips the icon and version information.
 
-<details>
-<summary>Package a Windows build</summary>
+### Package a Windows build
 
-To match the portable ZIP, place `target\release\rustpdf.exe`, `assets\rustpdf.ico` `README.md`, `LICENSE` and `assets/lucide-LICENSE.txt` together at the root of the archive.
+To match the portable ZIP, place `target\release\rustpdf.exe`, `assets\rustpdf.ico`, `README.md`, `LICENSE` and `assets/lucide-LICENSE.txt` together at the root of the archive.
 
 For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run the following from the repository root after the release build. The installer is written to `dist\`.
 
@@ -130,11 +162,23 @@ For an installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and 
 
 </details>
 
-**Linux** builds and tests run in CI with `cargo build --locked` and `cargo test --locked`. Install Poppler's `pdftoppm` for offline previews, the PDF viewer and PNG/JPEG export and the X11 keyboard library for desktop startup. On Ubuntu or Debian, run `sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1`. Windows uses its built-in renderer and needs no additional packages.
+<details>
+<summary>Linux · build and test</summary>
+
+Install [Rust](https://rustup.rs/) and the dependencies listed under [Linux setup](#linux-setup). Poppler provides `pdftoppm` for previews, reading and image export.
+
+```sh
+git clone https://github.com/badgujarkunal93-blip/rustpdf.git
+cd rustpdf
+cargo test --locked
+cargo run --locked
+```
+
+</details>
 
 ## Contributing
 
-Bug reports, documentation fixes and focused pull requests are welcome. Include steps to reproduce issues and run `cargo test --locked` before submitting changes.
+[Report a bug](https://github.com/badgujarkunal93-blip/rustpdf/issues/new) with your platform, RustPDF version, steps to reproduce and expected result. Use a sample PDF with no private information. For code changes, run `cargo test --locked` before opening a pull request.
 
 The [website](docs/index.html) uses plain HTML, CSS and JavaScript. The desktop app bundles a [Lucide icon subset](assets/lucide-LICENSE.txt).
 

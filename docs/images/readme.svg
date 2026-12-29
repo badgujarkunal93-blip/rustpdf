@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 318" width="1080" height="318">
+<title>RustPDF — Offline PDF toolkit. Pages slide into order.</title>
+<defs>
+  <linearGradient id="sky"><stop stop-color="#111228"/><stop offset="1" stop-color="#39358b"/></linearGradient>
+  <pattern id="dots" width="21" height="21" patternUnits="userSpaceOnUse">
+    <circle cx="3" cy="3" r="1" fill="#c1c4ff" opacity=".35"/>
+  </pattern>
+</defs>
+<style>
+  text {font-family:Arial,Helvetica,sans-serif;font-weight:700}
+  @media (prefers-reduced-motion:no-preference) {
+    #p2 {animation:lift 4s ease-in-out 1}
+    #p3 {animation:slide 4s ease-in-out 1}
+  }
+  @keyframes lift {
+    0%,25% {transform:translateX(154px)}
+    48% {transform:translate(77px,-42px) rotate(-4deg)}
+    71%,100% {transform:translateX(0)}
+  }
+  @keyframes slide {
+    0%,25% {transform:translateX(-154px)}
+    48% {transform:translate(-77px,34px) rotate(4deg)}
+    71%,100% {transform:translateX(0)}
+  }
+</style>
+<rect width="1080" height="318" rx="22" fill="url(#sky)"/>
+<rect x="496" width="564" height="318" fill="url(#dots)"/>
+<text x="57" y="80" font-size="18" letter-spacing="4" fill="#79efce">OFFLINE PDF TOOLKIT</text>
+<text x="50" y="185" font-size="108" letter-spacing="-6" fill="white">Rust<tspan fill="#aaa6ff">PDF</tspan></text>
+<text x="56" y="244" font-size="27" fill="white">Your files stay on your device.</text>
+<g transform="translate(565 68)">
+  <g id="p1">
+    <rect y="7" width="138" height="182" rx="12" fill="#090921" opacity=".35"/>
+    <rect width="138" height="182" rx="12" fill="#f8f8ff"/>
+    <text x="101" y="29" font-size="17" fill="#222348">01</text>
+    <path d="M16 142h105m-105 11h72" stroke="#c8cae0" stroke-width="5" stroke-linecap="round"/>
+    <path d="M14 20h34v6H14zM14 43h110v73H14z" fill="#afaaff"/>
+    <circle cx="89" cy="66" r="12" fill="white"/><path d="M14 116l36-44 29 33 17-17 28 28Z" fill="#5547bc"/>
+  </g>
+</g>
+<g transform="translate(873 68)">
+  <g id="p3">
+    <rect y="7" width="138" height="182" rx="12" fill="#090921" opacity=".35"/>
+    <rect width="138" height="182" rx="12" fill="#f8f8ff"/>
+    <text x="101" y="29" font-size="17" fill="#222348">03</text>
+    <path d="M16 142h105m-105 11h72" stroke="#c8cae0" stroke-width="5" stroke-linecap="round"/>
+    <path d="M14 20h34v6H14zM14 43h110v73H14z" fill="#ffaf87"/>
+    <circle cx="69" cy="82" r="24" fill="#fff2ce"/><path d="M14 91Q43 77 69 95T124 89V116H14Z" fill="#b84356"/>
+  </g>
+</g>
+<g transform="translate(719 68)">
+  <g id="p2">
+    <rect y="7" width="138" height="182" rx="12" fill="#090921" opacity=".35"/>
+    <rect width="138" height="182" rx="12" fill="#f8f8ff"/>
+    <text x="101" y="29" font-size="17" fill="#222348">02</text>
+    <path d="M16 142h105m-105 11h72" stroke="#c8cae0" stroke-width="5" stroke-linecap="round"/>
+    <path d="M14 20h34v6H14zM14 43h110v73H14z" fill="#78ebce"/>
+    <path d="M32 106V87h17v19zm28 0V73h17v33zm28 0V59h17v47z" fill="#146962"/>
+  </g>
+</g>
+</svg>
