@@ -1,6 +1,11 @@
 use super::*;
 
 impl eframe::App for RustPdfApp {
+    #[cfg(windows)]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.notices.on_exit();
+    }
+
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         egui::Rgba::from(visuals.panel_fill).to_array()
     }
