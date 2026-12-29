@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 
 const LAZY_CACHE_LIMIT: usize = 120;
 const LAZY_MAX_INFLIGHT: usize = 4;
-/// Longest edge (px) of the decoded signature kept for on-screen previews.
+/// Longest edge (px) of the on-screen signature preview texture.
 const SIG_PREVIEW_MAX_PX: u32 = 768;
 
 /// Flatten a tree of Bookmarks into a flat list of (title, page) tuples for editing.
@@ -672,9 +672,11 @@ pub struct RustPdfApp {
     sig_width_pt: f32,
     sig_remove_bg: bool,
     sig_bg_strength: f32,
-    /// Downscaled, orientation-corrected copy of `sig_image` used for on-screen previews.
-    sig_preview_src: Option<Arc<image::DynamicImage>>,
-    sig_preview_tex: Option<((bool, u32), egui::TextureHandle)>,
+    /// Full-resolution, orientation-corrected copy of `sig_image`, decoded in the background.
+    sig_full: Option<Arc<image::DynamicImage>>,
+    /// Downscaled preview texture, keyed by background-removal strength (percent, or `None`).
+    sig_preview_tex: Option<(Option<u32>, egui::TextureHandle)>,
+    sig_proc: Option<(Option<u32>, mpsc::Receiver<image::RgbaImage>)>,
     sig_load_rx: Option<mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>>,
     sig_scroll_to_page: bool,
 
@@ -843,8 +845,9 @@ impl Default for RustPdfApp {
             sig_width_pt: 140.0,
             sig_remove_bg: false,
             sig_bg_strength: 0.5,
-            sig_preview_src: None,
+            sig_full: None,
             sig_preview_tex: None,
+            sig_proc: None,
             sig_load_rx: None,
             sig_scroll_to_page: false,
             crop_top: 20.0,
@@ -1239,17 +1242,30 @@ impl RustPdfApp {
         Ok(())
     }
 
-    fn compute_image_aspect(path: &Path) -> Option<f32> {
-        let reader = image::ImageReader::open(path)
+    /// Read an image's displayed aspect ratio (height / width) and whether it has an alpha
+    /// channel from its header, without decoding the pixels.
+    fn probe_image_header(path: &Path) -> Option<(f32, bool)> {
+        use image::ImageDecoder;
+        let mut decoder = image::ImageReader::open(path)
             .ok()?
             .with_guessed_format()
+            .ok()?
+            .into_decoder()
             .ok()?;
-        let (w, h) = reader.into_dimensions().ok()?;
+        let (w, h) = decoder.dimensions();
         if w == 0 || h == 0 {
-            None
-        } else {
-            Some((h as f32) / (w as f32))
+            return None;
         }
+        let has_alpha = decoder.color_type().has_alpha();
+        let rotated = matches!(
+            decoder.orientation(),
+            Ok(image::metadata::Orientation::Rotate90
+                | image::metadata::Orientation::Rotate270
+                | image::metadata::Orientation::Rotate90FlipH
+                | image::metadata::Orientation::Rotate270FlipH)
+        );
+        let (w, h) = if rotated { (h, w) } else { (w, h) };
+        Some((h as f32 / w as f32, has_alpha))
     }
 
     /// Spawn a non-blocking OS file dialog on a dedicated thread so the UI never freezes.
@@ -1325,21 +1341,18 @@ impl RustPdfApp {
     }
 
     fn set_sig_image(&mut self, path: PathBuf) {
-        self.sig_aspect = Self::compute_image_aspect(&path);
-        self.sig_preview_src = None;
+        let header = Self::probe_image_header(&path);
+        self.sig_aspect = header.map(|(aspect, _)| aspect);
+        // Decided now, not when decoding finishes, so an early save or a toggle flipped while
+        // the preview loads is not overridden. Transparent images are usually clean cut-outs.
+        self.sig_remove_bg = !header.is_some_and(|(_, has_alpha)| has_alpha);
+        self.sig_full = None;
         self.sig_preview_tex = None;
+        self.sig_proc = None;
         let (tx, rx) = mpsc::channel();
         let p = path.clone();
         Self::thumb_pool().spawn(move || {
-            let res = pdf_engine::load_image_with_exif_orientation(&p)
-                .map(|img| {
-                    if img.width().max(img.height()) > SIG_PREVIEW_MAX_PX {
-                        img.thumbnail(SIG_PREVIEW_MAX_PX, SIG_PREVIEW_MAX_PX)
-                    } else {
-                        img
-                    }
-                })
-                .map_err(|e| e.to_string());
+            let res = pdf_engine::load_image_with_exif_orientation(&p).map_err(|e| e.to_string());
             let _ = tx.send((p, res));
         });
         self.sig_load_rx = Some(rx);
@@ -1349,8 +1362,9 @@ impl RustPdfApp {
     fn clear_sig_image(&mut self) {
         self.sig_image = None;
         self.sig_aspect = None;
-        self.sig_preview_src = None;
+        self.sig_full = None;
         self.sig_preview_tex = None;
+        self.sig_proc = None;
         self.sig_load_rx = None;
     }
 
@@ -1358,61 +1372,90 @@ impl RustPdfApp {
         let Some(rx) = &self.sig_load_rx else {
             return;
         };
-        let (path, res) = match rx.try_recv() {
-            Ok(msg) => msg,
+        let res = match rx.try_recv() {
+            Ok((path, res)) => {
+                if self.sig_image.as_ref() != Some(&path) {
+                    self.sig_load_rx = None;
+                    return;
+                }
+                res
+            }
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint();
                 return;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.sig_load_rx = None;
-                return;
+                Err("the image loader stopped unexpectedly".to_string())
             }
         };
         self.sig_load_rx = None;
-        if self.sig_image.as_ref() != Some(&path) {
-            return;
-        }
         match res {
             Ok(img) => {
-                // Images that already carry transparency are usually clean cut-outs.
-                self.sig_remove_bg = !img.color().has_alpha();
                 self.sig_aspect = Some(img.height() as f32 / img.width().max(1) as f32);
-                self.sig_preview_src = Some(Arc::new(img));
+                self.sig_full = Some(Arc::new(img));
                 self.sig_preview_tex = None;
+                self.sig_proc = None;
             }
             Err(err) => {
+                self.clear_sig_image();
                 self.status =
                     StatusMessage::Error(format!("Could not read the signature image: {err}"));
             }
         }
     }
 
+    /// Background-removal strength as used for both the preview and the saved PDF, or `None`
+    /// when removal is off. Rounded so the preview cache key matches what gets stamped.
+    fn sig_bg_setting(&self) -> Option<f32> {
+        self.sig_remove_bg
+            .then(|| (self.sig_bg_strength.clamp(0.0, 1.0) * 100.0).round() / 100.0)
+    }
+
     /// Texture of the signature as it will be stamped (with background removal applied).
+    ///
+    /// Removal runs on the full-resolution image in a worker, exactly as when saving, and only
+    /// the result is downscaled for display. Until a new result arrives the previous one stays.
     fn sig_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
-        let src = self.sig_preview_src.clone()?;
-        let key = (
-            self.sig_remove_bg,
-            (self.sig_bg_strength.clamp(0.0, 1.0) * 100.0).round() as u32,
-        );
-        if let Some((k, tex)) = &self.sig_preview_tex {
-            if *k == key {
-                return Some(tex.clone());
+        let full = self.sig_full.clone()?;
+        let want = self.sig_bg_setting().map(|s| (s * 100.0).round() as u32);
+        if let Some((key, rx)) = &self.sig_proc {
+            match rx.try_recv() {
+                Ok(rgba) => {
+                    let key = *key;
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let tex = ctx.load_texture(
+                        "sign_preview_image",
+                        egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.sig_preview_tex = Some((key, tex));
+                    self.sig_proc = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+                Err(mpsc::TryRecvError::Disconnected) => self.sig_proc = None,
             }
         }
-        let rgba = if key.0 {
-            pdf_engine::remove_signature_background(&src, key.1 as f32 / 100.0)
-        } else {
-            src.to_rgba8()
-        };
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        let tex = ctx.load_texture(
-            "sign_preview_image",
-            egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
-            egui::TextureOptions::LINEAR,
-        );
-        self.sig_preview_tex = Some((key, tex.clone()));
-        Some(tex)
+        let shown = self.sig_preview_tex.as_ref().map(|(k, _)| *k);
+        if self.sig_proc.is_none() && shown != Some(want) {
+            let (tx, rx) = mpsc::channel();
+            Self::thumb_pool().spawn(move || {
+                let rgba = match want {
+                    Some(s) => pdf_engine::remove_signature_background(&full, s as f32 / 100.0),
+                    None => full.to_rgba8(),
+                };
+                let rgba = if rgba.width().max(rgba.height()) > SIG_PREVIEW_MAX_PX {
+                    image::DynamicImage::ImageRgba8(rgba)
+                        .thumbnail(SIG_PREVIEW_MAX_PX, SIG_PREVIEW_MAX_PX)
+                        .into_rgba8()
+                } else {
+                    rgba
+                };
+                let _ = tx.send(rgba);
+            });
+            self.sig_proc = Some((want, rx));
+            ctx.request_repaint();
+        }
+        self.sig_preview_tex.as_ref().map(|(_, tex)| tex.clone())
     }
 
     fn default_output_name(&self, suffix: &str) -> String {
@@ -2624,7 +2667,7 @@ impl RustPdfApp {
                         self.sig_y_pct,
                         self.sig_width_pt,
                     );
-                    let remove_bg = self.sig_remove_bg.then_some(self.sig_bg_strength);
+                    let remove_bg = self.sig_bg_setting();
                     let out_work = out.clone();
                     self.run_async("Signing PDF...", Some(out), move |cancel| {
                         pdf_engine::sign_pdf_cancellable(
@@ -3455,6 +3498,22 @@ impl RustPdfApp {
     #[allow(dead_code)]
     pub(crate) fn sig_page(&self) -> u32 {
         self.sig_page
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sig_remove_bg(&self) -> bool {
+        self.sig_remove_bg
+    }
+
+    /// Block until the background signature decode finishes and apply its result.
+    #[cfg(test)]
+    pub(crate) fn finish_sig_load(&mut self) {
+        let ctx = egui::Context::default();
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while self.sig_load_rx.is_some() && Instant::now() < deadline {
+            self.poll_sig_preview(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[allow(dead_code)]
@@ -7761,7 +7820,7 @@ impl RustPdfApp {
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                 Color32::WHITE,
                             );
-                        } else if this.sig_load_rx.is_some() {
+                        } else if this.sig_load_rx.is_some() || this.sig_proc.is_some() {
                             ui.label(theme::type_caption("Loading signature…", t));
                         }
                         ui.add_space(SP_8);

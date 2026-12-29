@@ -1047,6 +1047,34 @@ fn sign_remove_background_keeps_transparent_cutout() {
 }
 
 #[test]
+fn sign_image_loading_sets_background_default_early_and_clears_unreadable_images() {
+    let dir = TempDirGuard::new("sign_loading");
+    let cutout = dir.join("cutout.png");
+    let photo = dir.join("photo.jpg");
+    let broken = dir.join("broken.png");
+    write_transparent_rgba_png(&cutout, 60, 30);
+    write_gradient_jpeg(&photo, 60, 30);
+    RgbImage::from_pixel(200, 200, Rgb([9, 9, 9])).save(&broken).unwrap();
+    let bytes = fs::read(&broken).unwrap();
+    fs::write(&broken, &bytes[..bytes.len() / 2]).unwrap();
+
+    let mut app = RustPdfApp::new_for_test();
+    app.navigate_to(Tool::Sign);
+    // The default must be known before decoding finishes, so an early save uses it.
+    app.ingest_paths(vec![cutout]);
+    assert!(!app.sig_remove_bg(), "transparent cut-outs default to no removal");
+    app.ingest_paths(vec![photo]);
+    assert!(app.sig_remove_bg(), "opaque photos default to removal");
+    app.finish_sig_load();
+
+    app.ingest_paths(vec![broken]);
+    app.finish_sig_load();
+    assert!(app.sig_image().is_none(), "an undecodable image must be cleared");
+    assert!(app.status_error().is_some());
+    assert!(app.validate_for_save(Tool::Sign).is_err());
+}
+
+#[test]
 fn sign_with_remove_background_adds_soft_mask_to_opaque_photo() {
     let dir = TempDirGuard::new("sign_remove_bg");
     let src = dir.join("complex.pdf");
