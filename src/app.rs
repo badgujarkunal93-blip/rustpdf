@@ -24,8 +24,24 @@ fn sig_body_id(page: u32) -> egui::Id {
 fn sig_handle_id(page: u32) -> egui::Id {
     egui::Id::new(("sign_signature_handle", page))
 }
+
+/// A background job rendering the signature preview for one background-removal setting.
+/// Dropping it cancels the work, so outdated jobs don't keep workers busy.
+struct SigJob {
+    key: Option<u32>,
+    rx: mpsc::Receiver<image::RgbaImage>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for SigJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
 /// Longest edge (px) of the on-screen signature preview texture.
 const SIG_PREVIEW_MAX_PX: u32 = 768;
+/// Tint for a signature preview that no longer matches the selected background setting.
+const SIG_STALE_TINT: Color32 = Color32::from_rgba_premultiplied(110, 110, 110, 110);
 
 /// Flatten a tree of Bookmarks into a flat list of (title, page) tuples for editing.
 fn flatten_bookmarks(bookmarks: &[Bookmark]) -> Vec<(String, u32)> {
@@ -685,7 +701,7 @@ pub struct RustPdfApp {
     sig_full: Option<Arc<image::DynamicImage>>,
     /// Downscaled preview texture, keyed by background-removal strength (percent, or `None`).
     sig_preview_tex: Option<(Option<u32>, egui::TextureHandle)>,
-    sig_proc: Option<(Option<u32>, mpsc::Receiver<image::RgbaImage>)>,
+    sig_proc: Option<SigJob>,
     sig_load_rx: Option<mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>>,
     sig_scroll_to_page: bool,
 
@@ -1423,14 +1439,15 @@ impl RustPdfApp {
     /// Texture of the signature as it will be stamped (with background removal applied).
     ///
     /// Removal runs on the full-resolution image in a worker, exactly as when saving, and only
-    /// the result is downscaled for display. Until a new result arrives the previous one stays.
-    fn sig_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    /// the result is downscaled for display. Until a new result arrives the previous one is
+    /// returned with `true` (stale), so callers can show that it is being updated.
+    fn sig_texture(&mut self, ctx: &egui::Context) -> Option<(egui::TextureHandle, bool)> {
         let full = self.sig_full.clone()?;
         let want = self.sig_bg_setting().map(|s| (s * 100.0).round() as u32);
-        if let Some((key, rx)) = &self.sig_proc {
-            match rx.try_recv() {
+        if let Some(job) = &self.sig_proc {
+            match job.rx.try_recv() {
                 Ok(rgba) => {
-                    let key = *key;
+                    let key = job.key;
                     let size = [rgba.width() as usize, rgba.height() as usize];
                     let tex = ctx.load_texture(
                         "sign_preview_image",
@@ -1445,11 +1462,22 @@ impl RustPdfApp {
             }
         }
         let shown = self.sig_preview_tex.as_ref().map(|(k, _)| *k);
-        if self.sig_proc.is_none() && shown != Some(want) {
+        let running = self.sig_proc.as_ref().map(|job| job.key);
+        if shown != Some(want) && running != Some(want) {
+            // Replacing the job drops (and so cancels) any outdated one.
             let (tx, rx) = mpsc::channel();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = cancel.clone();
             Self::thumb_pool().spawn(move || {
                 let rgba = match want {
-                    Some(s) => pdf_engine::remove_signature_background(&full, s as f32 / 100.0),
+                    Some(s) => match pdf_engine::remove_signature_background_cancellable(
+                        &full,
+                        s as f32 / 100.0,
+                        Some(&flag),
+                    ) {
+                        Ok(rgba) => rgba,
+                        Err(_) => return,
+                    },
                     None => full.to_rgba8(),
                 };
                 let rgba = if rgba.width().max(rgba.height()) > SIG_PREVIEW_MAX_PX {
@@ -1461,10 +1489,12 @@ impl RustPdfApp {
                 };
                 let _ = tx.send(rgba);
             });
-            self.sig_proc = Some((want, rx));
+            self.sig_proc = Some(SigJob { key: want, rx, cancel });
             ctx.request_repaint();
         }
-        self.sig_preview_tex.as_ref().map(|(_, tex)| tex.clone())
+        self.sig_preview_tex
+            .as_ref()
+            .map(|(key, tex)| (tex.clone(), *key != want))
     }
 
     fn default_output_name(&self, suffix: &str) -> String {
@@ -2677,19 +2707,35 @@ impl RustPdfApp {
                         self.sig_width_pt,
                     );
                     let remove_bg = self.sig_bg_setting();
+                    // Stamp exactly the image the preview shows, even if the file has changed
+                    // since; fall back to the file while the preview is still decoding.
+                    let snapshot = self.sig_full.clone();
                     let out_work = out.clone();
                     self.run_async("Signing PDF...", Some(out), move |cancel| {
-                        pdf_engine::sign_pdf_cancellable(
-                            &input,
-                            &sig,
-                            &out_work,
-                            pg,
-                            xp,
-                            yp,
-                            wp,
-                            remove_bg,
-                            Some(&cancel),
-                        )
+                        match snapshot {
+                            Some(img) => pdf_engine::sign_pdf_image_cancellable(
+                                &input,
+                                &img,
+                                &out_work,
+                                pg,
+                                xp,
+                                yp,
+                                wp,
+                                remove_bg,
+                                Some(&cancel),
+                            ),
+                            None => pdf_engine::sign_pdf_cancellable(
+                                &input,
+                                &sig,
+                                &out_work,
+                                pg,
+                                xp,
+                                yp,
+                                wp,
+                                remove_bg,
+                                Some(&cancel),
+                            ),
+                        }
                         .map(|_| format!("Signed PDF -> {}", out_work.display()))
                         .map_err(|e| e.to_string())
                     });
@@ -5331,14 +5377,19 @@ impl RustPdfApp {
                                     pt_to_pcts(left, bottom, dw, dh)
                                 };
 
+                                // Only clicks on the page itself, not the gutter around it.
+                                let on_page = resp
+                                    .interact_pointer_pos()
+                                    .or(resp.hover_pos())
+                                    .filter(|p| page_rect.contains(*p));
                                 if resp.clicked() {
-                                    if let Some(pos) = resp.interact_pointer_pos() {
+                                    if let Some(pos) = on_page {
                                         let (_, _, dw, dh) = place(sig_w_pt, 0.0, 0.0);
                                         let min = pos - Vec2::new(dw * sx, dh * sy) * 0.5;
                                         let (x, y) = to_pcts(min, dw, dh);
                                         sig_update = Some((page_no, x, y, dw));
                                     }
-                                } else if resp.hovered() && page_no != sig_page {
+                                } else if on_page.is_some() && page_no != sig_page {
                                     resp.clone().on_hover_text("Click to move the signature here");
                                 }
 
@@ -5450,12 +5501,12 @@ impl RustPdfApp {
                                     }
 
                                     let painter = ui.painter().with_clip_rect(page_rect);
-                                    if let Some(tex) = &sig_tex {
+                                    if let Some((tex, stale)) = &sig_tex {
                                         painter.image(
                                             tex.id(),
                                             srect,
                                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                            Color32::WHITE,
+                                            if *stale { SIG_STALE_TINT } else { Color32::WHITE },
                                         );
                                     } else {
                                         painter.rect_filled(
@@ -7868,7 +7919,7 @@ impl RustPdfApp {
                             });
                         });
                         ui.add_space(SP_8);
-                        if let Some(tex) = this.sig_texture(ui.ctx()) {
+                        if let Some((tex, stale)) = this.sig_texture(ui.ctx()) {
                             let [tw, th] = tex.size();
                             let avail = ui.available_width();
                             let scale = (avail / tw.max(1) as f32).min(96.0 / th.max(1) as f32);
@@ -7883,8 +7934,11 @@ impl RustPdfApp {
                                 tex.id(),
                                 img_rect,
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
+                                if stale { SIG_STALE_TINT } else { Color32::WHITE },
                             );
+                            if stale {
+                                ui.label(theme::type_caption("Updating preview…", t));
+                            }
                         } else if this.sig_load_rx.is_some() || this.sig_proc.is_some() {
                             ui.label(theme::type_caption("Loading signature…", t));
                         }
@@ -10016,6 +10070,31 @@ fn sign_resize_at_page_edge_keeps_top_left_corner() {
     let (left, top, w) = corner(&app);
     assert!((left - left0).abs() < 0.5 && (top - top0).abs() < 0.5, "corner moved");
     assert!(w <= w0 + 0.01, "no room to grow past the page edge, got {w}");
+}
+
+#[cfg(test)]
+#[test]
+fn sign_clicks_beside_the_page_do_not_move_the_signature() {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut app = sign_ui_app(0.5, 0.5);
+    let (mut t, none) = (0.0, egui::Modifiers::NONE);
+    sign_ui_frame(&ctx, &mut app, &mut t, none, vec![]);
+    let sig = ctx.read_response(sig_body_id(1)).expect("signature drawn").rect;
+    let click = |app: &mut RustPdfApp, t: &mut f64, p: Pos2| {
+        sign_ui_frame(&ctx, app, t, none, sign_ui_pointer(p, true));
+        sign_ui_frame(&ctx, app, t, none, sign_ui_pointer(p, false));
+    };
+
+    // The page is centred in a wider row; click just left of its edge, in the gutter.
+    let page_w = sig.width() * 612.0 / 140.0;
+    let gutter = Pos2::new(sig.center().x - page_w / 2.0 - 12.0, sig.center().y);
+    let before = (app.sig_x_pct, app.sig_y_pct);
+    click(&mut app, &mut t, gutter);
+    assert_eq!((app.sig_x_pct, app.sig_y_pct), before, "gutter click moved the signature");
+
+    click(&mut app, &mut t, sig.center() - Vec2::new(0.0, 120.0));
+    assert!(app.sig_y_pct > before.1, "a click on the page above moves the signature up");
 }
 
 #[cfg(test)]
