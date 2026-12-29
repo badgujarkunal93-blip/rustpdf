@@ -15,7 +15,7 @@
 
 | Platform | Get RustPDF | Other options |
 | :--- | :--- | :--- |
-| Windows x64 | [**Install v0.3.4**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.4/RustPDF-0.3.4-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.4/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.4/RustPDF-0.3.4-Standalone-x64.exe) |
+| Windows x64 | [**Install v0.3.5**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-0.3.5-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-0.3.5-Standalone-x64.exe) |
 | Android 8+ | [**Universal APK v0.6.1**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/RustPDF-0.6.1-universal.apk) | [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.1/android/README.md) |
 | Ubuntu 24.04 x64 | [**Linux archive v0.2.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | [Setup instructions](#linux-setup) |
 
@@ -35,7 +35,7 @@ Run the following command, extract the archive and launch `./rustpdf` from the e
 sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
 ```
 
-Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.4/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
+Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
 
 </details>
 
@@ -130,7 +130,7 @@ Desktop batch mode is available for supported operations, including compression,
 
 ## Privacy
 
-RustPDF processes PDFs locally. Windows and Android contact GitHub to check for updates. On Windows, manage daily checks in **Settings → Privacy & About**. Installed x64 copies can automatically download updates and run Setup on exit if you enable this option. RustPDF verifies the installer against the SHA-256 digest from GitHub. Windows may ask for administrator approval. Portable copies use manual downloads. The optional GitHub star prompt follows the latest Windows release notes. Choose **Already starred** to dismiss it permanently on this device or **Remind me later** to wait a week. On Android, choose local storage for offline work. A cloud provider in the file picker may use its own connection.
+RustPDF processes PDFs locally. Windows and Android contact GitHub to check for updates. Windows checks GitHub for updates and announcements on startup and every 30 minutes while open. Installed x64 copies download updates in the background by default and run Setup on exit. Disable automatic installation or all checks in **Settings → Privacy & About**. RustPDF verifies the installer against the SHA-256 digest from GitHub. Windows may ask for administrator approval. Portable copies use manual downloads. Announcements and the optional GitHub star prompt appear on Home. Dismiss announcements with **Got it**. Choose **Already starred** to dismiss it permanently on this device or **Remind me later** to wait a week. On Android, choose local storage for offline work. A cloud provider in the file picker may use its own connection.
 
 ## Build from source
 

@@ -5,8 +5,7 @@ use semver::Version;
 use std::{fs, sync::mpsc, time::Duration};
 
 const REPO: &str = "https://github.com/badgujarkunal93-blip/rustpdf";
-// Older caches may contain an Android-only release with a shared v-prefixed tag.
-const UPDATE_CACHE: &str = "windows-notices-v2";
+const INTERVAL: Duration = Duration::from_secs(1800);
 
 fn windows_release(release: &serde_json::Value) -> Option<Version> {
     let tag = release["tag_name"].as_str()?.strip_prefix('v')?;
@@ -26,30 +25,68 @@ fn windows_release(release: &serde_json::Value) -> Option<Version> {
     ready.then_some(version)
 }
 
-fn latest(data: &str) -> Option<Version> {
+#[derive(Debug, Clone, PartialEq)]
+struct Message {
+    id: String,
+    title: String,
+    text: String,
+}
+
+fn message(body: &str) -> Option<Message> {
+    let json = body.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("<!-- rustpdf-message:")?
+            .strip_suffix(" -->")
+    })?;
+    let data: serde_json::Value = serde_json::from_str(json).ok()?;
+    let field = |key: &str, limit: usize| {
+        let value = data[key].as_str()?.trim();
+        (!value.is_empty()
+            && value.chars().count() <= limit
+            && !value.chars().any(char::is_control))
+        .then(|| value.to_owned())
+    };
+    let id = field("id", 64)?;
+    if !id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(Message {
+        id,
+        title: field("title", 60)?,
+        text: field("text", 280)?,
+    })
+}
+
+#[derive(Clone)]
+struct Campaign {
+    version: Version,
+    star: bool,
+    paused: bool,
+    message: Option<Message>,
+}
+fn campaign(data: &str) -> Option<Campaign> {
     let releases: Vec<serde_json::Value> = serde_json::from_str(data).ok()?;
-    releases
+    let (version, body) = releases
         .iter()
         .filter(|r| r["draft"] == false && r["prerelease"] == false)
-        .filter_map(windows_release)
-        .max()
+        .filter_map(|r| Some((windows_release(r)?, r["body"].as_str().unwrap_or_default())))
+        .max_by(|a, b| a.0.cmp(&b.0))?;
+    Some(Campaign {
+        version,
+        star: body.contains("<!-- rustpdf-star:on -->"),
+        paused: body.contains("<!-- rustpdf-updates:paused -->"),
+        message: message(body),
+    })
+}
+#[cfg(test)]
+fn latest(data: &str) -> Option<Version> {
+    campaign(data).map(|c| c.version)
 }
 
-fn campaign(data: &str) -> Option<(Version, bool)> {
-    let v = latest(data)?;
-    let releases: Vec<serde_json::Value> = serde_json::from_str(data).ok()?;
-    let active = releases.iter().any(|r| {
-        r["draft"] == false
-            && r["prerelease"] == false
-            && windows_release(r).as_ref() == Some(&v)
-            && r["body"]
-                .as_str()
-                .is_some_and(|s| s.contains("<!-- rustpdf-star:on -->"))
-    });
-    Some((v, active))
-}
-
-fn fetch() -> Option<(Version, bool)> {
+fn fetch() -> Option<Campaign> {
     let mut response = ureq::get(
         "https://api.github.com/repos/badgujarkunal93-blip/rustpdf/releases?per_page=100",
     )
@@ -77,8 +114,11 @@ pub struct Notices {
     ready: Option<setup::Setup>,
     failed: bool,
     enabled: bool,
-    started: bool,
-    pending: Option<mpsc::Receiver<(Version, bool)>>,
+    next_check: Option<std::time::Instant>,
+    message: Option<Message>,
+    later: Option<Version>,
+    check_failed: bool,
+    pending: Option<mpsc::Receiver<Campaign>>,
     update: Option<Version>,
     error: bool,
 }
@@ -89,12 +129,15 @@ impl Default for Notices {
         Self {
             star: false,
             installed: setup::installed(),
-            auto: dir.join("auto-install").exists(),
+            auto: !dir.join("auto-install-disabled").exists(),
             download: None,
             ready: None,
             failed: false,
             enabled: !dir.join("updates-disabled").exists(),
-            started: false,
+            next_check: None,
+            message: None,
+            later: None,
+            check_failed: false,
             pending: None,
             update: None,
             error: false,
@@ -107,7 +150,7 @@ impl Notices {
         if ui
             .checkbox(
                 &mut self.enabled,
-                "Check GitHub for updates daily at startup",
+                "Check GitHub for updates and notices every 30 minutes",
             )
             .changed()
         {
@@ -120,24 +163,38 @@ impl Notices {
                 self.enabled = !self.enabled;
                 self.error = true;
             }
-            self.started = false;
+            self.next_check = None;
+            self.message = None;
+            self.check_failed = false;
             self.star = false;
             self.cancel();
             self.pending = None;
             self.update = None;
         }
+        if self.enabled {
+            if self.pending.is_some() {
+                ui.label("Checking GitHub…");
+            } else if ui.button("Check now").clicked() {
+                self.next_check = None;
+                self.later = None;
+                ui.ctx().request_repaint();
+            }
+            if self.check_failed {
+                ui.label("Could not reach GitHub. Will retry automatically.");
+            }
+        }
         if self.installed && self.enabled {
             if ui
                 .checkbox(
                     &mut self.auto,
-                    "Automatically download and install updates on exit",
+                    "Download updates in the background and install on exit",
                 )
                 .changed()
             {
                 let ok = if self.auto {
-                    save("auto-install", "")
+                    fs::remove_file(app_data_dir().join("auto-install-disabled")).is_ok()
                 } else {
-                    fs::remove_file(app_data_dir().join("auto-install")).is_ok()
+                    save("auto-install-disabled", "")
                 };
                 if !ok {
                     self.auto = !self.auto;
@@ -168,7 +225,19 @@ impl Notices {
             }
         }
     }
-    fn offer(&mut self, (version, active): (Version, bool)) {
+    fn offer(&mut self, campaign: Campaign) {
+        let Campaign {
+            version,
+            star: active,
+            paused,
+            message,
+        } = campaign;
+        self.message = message.filter(|m| {
+            fs::read_to_string(app_data_dir().join("notice-read"))
+                .ok()
+                .as_ref()
+                != Some(&m.id)
+        });
         let dir = app_data_dir();
         self.star = active
             && !dir.join("star-dismissed").exists()
@@ -176,53 +245,54 @@ impl Notices {
                 .ok()
                 .and_then(|m| m.modified().ok()?.elapsed().ok())
                 .is_some_and(|age| age < Duration::from_secs(7 * 86400));
-        if version > Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
+        if !paused
+            && self.later.as_ref() != Some(&version)
+            && version > Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
             && fs::read_to_string(app_data_dir().join("skip-version")).ok()
                 != Some(version.to_string())
         {
+            if self.update.as_ref() != Some(&version) {
+                self.cancel();
+            }
             self.update = Some(version);
+        } else {
+            self.cancel();
+            self.update = None;
         }
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        if self.enabled && !self.started && !cfg!(test) {
-            self.started = true;
-            let cache = app_data_dir().join(UPDATE_CACHE);
-            let cached = fs::metadata(&cache)
-                .ok()
-                .filter(|m| m.len() <= 256)
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.elapsed().ok())
-                .filter(|age| *age < Duration::from_secs(86400))
-                .and_then(|_| fs::read_to_string(cache).ok())
-                .and_then(|s| {
-                    let (v, active) = s.split_once(' ')?;
-                    Some((Version::parse(v).ok()?, active.parse::<bool>().ok()?))
-                })
-                .filter(|(v, _)| v.pre.is_empty());
-            if let Some(v) = cached {
-                self.offer(v);
-            } else {
+        if self.enabled && !cfg!(test) {
+            let now = std::time::Instant::now();
+            if self.pending.is_none() && self.next_check.is_none_or(|t| now >= t) {
                 let (tx, rx) = mpsc::channel();
                 self.pending = Some(rx);
+                self.next_check = Some(now + INTERVAL);
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
-                    if let Some(v) = fetch() {
-                        save(UPDATE_CACHE, &format!("{} {}", v.0, v.1));
-                        let _ = tx.send(v);
-                        ctx.request_repaint();
+                    if let Some(c) = fetch() {
+                        let _ = tx.send(c);
                     }
+                    drop(tx);
+                    ctx.request_repaint();
                 });
             }
-        }
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(v) => {
-                    self.pending = None;
-                    self.offer(v);
+            if let Some(next) = self.next_check {
+                ctx.request_repaint_after(next.saturating_duration_since(now));
+            }
+            if let Some(rx) = &self.pending {
+                match rx.try_recv() {
+                    Ok(c) => {
+                        self.pending = None;
+                        self.check_failed = false;
+                        self.offer(c);
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.pending = None;
+                        self.check_failed = true;
+                    }
+                    _ => {}
                 }
-                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
-                _ => {}
             }
         }
         if let Some(rx) = &self.download {
@@ -261,7 +331,54 @@ impl Notices {
         });
     }
     pub fn dashboard_notice(&mut self, ui: &mut egui::Ui) {
-        if self.star && self.update.is_none() {
+        if let Some(msg) = self.message.clone() {
+            let t = crate::theme::tokens(ui.ctx());
+            let frame = egui::Frame::new()
+                .fill(t.surface)
+                .inner_margin(26)
+                .corner_radius(20);
+            let response =
+                egui::Modal::new("rustpdf-news".into())
+                    .frame(frame)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(360.);
+                        ui.label(
+                            egui::RichText::new("RUSTPDF  /  NEWS")
+                                .strong()
+                                .color(t.text_secondary),
+                        );
+                        ui.add_space(12.);
+                        ui.label(
+                            egui::RichText::new(&msg.title)
+                                .size(24.)
+                                .strong()
+                                .color(t.text_primary),
+                        );
+                        ui.add_space(10.);
+                        ui.label(
+                            egui::RichText::new(&msg.text)
+                                .size(15.)
+                                .color(t.text_secondary),
+                        );
+                        ui.add_space(20.);
+                        ui.horizontal(|ui| {
+                            if crate::ui_kit::primary_button_with_icon(
+                                ui, None, "Got it", true, false,
+                            )
+                            .clicked()
+                            {
+                                self.error = !save("notice-read", &msg.id);
+                                self.message = None;
+                            }
+                            ui.hyperlink_to("View releases", format!("{REPO}/releases"));
+                        });
+                    });
+            if response.should_close() {
+                self.error = !save("notice-read", &msg.id);
+                self.message = None;
+            }
+            self.star = false;
+        } else if self.star && self.update.is_none() {
             self.star_banner(ui);
         }
         let Some(v) = self.update.clone() else { return };
@@ -284,6 +401,7 @@ impl Notices {
                     ui.hyperlink_to("Release & downloads", format!("{REPO}/releases/tag/v{v}"));
                 }
                 if ui.button("Later").clicked() {
+                    self.later = Some(v.clone());
                     self.cancel();
                     self.update = None;
                 }
@@ -382,7 +500,12 @@ impl Notices {
 #[test]
 fn star_reminder_persistence() {
     let mut notices = Notices::default();
-    let offer = (Version::new(0, 0, 1), true);
+    let offer = Campaign {
+        version: Version::new(0, 0, 1),
+        star: true,
+        message: None,
+        paused: false,
+    };
     assert!(!notices.star);
     notices.offer(offer.clone());
     assert!(notices.star);
@@ -442,11 +565,37 @@ fn only_latest_windows_release_controls_prompt() {
     assert!(
         campaign(&serde_json::json!([active]).to_string())
             .unwrap()
-            .1
+            .star
     );
     assert!(
         !campaign(&serde_json::json!([active, release("2.0.0", "")]).to_string())
             .unwrap()
-            .1
+            .star
     );
+}
+
+#[test]
+fn remote_notice_is_plain_text_and_dismissible() {
+    let body = r#"<!-- rustpdf-message:{"id":"demo-1","title":"New tools","text":"Try the new PDF tools."} -->"#;
+    assert!(message(&body.replace("demo-1", "../invalid")).is_none());
+    assert!(message(&body.replace("New tools", &"x".repeat(61))).is_none());
+    let msg = message(body).unwrap();
+    let mut app = Notices::default();
+    let mut c = Campaign {
+        version: Version::new(9, 0, 0),
+        star: false,
+        message: Some(msg.clone()),
+        paused: false,
+    };
+    app.offer(c.clone());
+    assert_eq!(app.message, Some(msg.clone()));
+    assert!(app.update.is_some());
+    assert!(save("notice-read", &msg.id));
+    c.paused = true;
+    app.offer(c.clone());
+    assert!(app.message.is_none() && app.update.is_none());
+    c.message.as_mut().unwrap().id = "demo-2".into();
+    app.offer(c);
+    assert!(app.message.is_some());
+    fs::remove_file(app_data_dir().join("notice-read")).unwrap();
 }

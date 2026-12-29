@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RustPDF · Windows announcements</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:5vh 20px;max-width:980px;background:#f3f4fa;color:#19203b;font:16px/1.5 'Segoe UI',sans-serif}
+header,section{padding:24px}main{display:grid;grid-template-columns:1fr 1fr;gap:20px}section{background:white;border:1px solid #dee1ee;border-radius:20px}
+h1,h2,p{margin:0 0 12px}h1{letter-spacing:-1px}small,p{color:#59617c}strong,a{color:#483ed5}label{display:block;margin:12px 0}
+input,textarea{font:inherit;color:inherit;border:1px solid #cbd0e1;border-radius:9px;padding:10px;width:100%;accent-color:#5045e8}input[type=checkbox]{width:auto}
+textarea{resize:vertical}button{border:0;background:#5045e8;color:white;padding:12px 18px;font:inherit;border-radius:10px;cursor:pointer}button:disabled{opacity:.5}
+#preview{border-radius:16px;background:#f3f4fa;padding:20px;overflow-wrap:anywhere;margin-bottom:16px}#out{font:13px/1.5 Consolas,monospace}
+@media(max-width:720px){main{display:block}section{margin-bottom:16px}}
+</style>
+<header><strong>RustPDF &nbsp; / &nbsp; WINDOWS</strong><h1>Announcements and updates</h1>
+<p id="status" role="status">Looking up the latest Windows release…</p></header>
+<main><section><h2>Delivery</h2>
+<label><input id="updates" type="checkbox" checked> Offer the latest Windows update</label>
+<label><input id="star" type="checkbox"> Show the GitHub star prompt</label>
+<label><input id="news" type="checkbox"> Show a custom popup</label>
+<div id="fields" hidden>
+<label>Title<input id="heading" maxlength="60"></label>
+<label>Message<textarea id="message" rows="4" maxlength="280"></textarea></label>
+<label>Message ID<input id="key" maxlength="64"></label>
+<button id="fresh">Generate new ID</button>
+<p>Keep the ID for corrections. Use a new ID to notify people again.</p>
+</div>
+<small>Windows 0.3.5+ checks on startup and every 30 minutes while open. Pausing the update cancels queued installs at the next successful check. Older clients can still offer it. The star prompt respects dismissals.</small>
+</section>
+<section><h2>Release settings</h2>
+<div id="preview" hidden><strong>RUSTPDF &nbsp; / &nbsp; NEWS</strong><h2 id="headline"></h2><span id="copytext"></span></div>
+<p>Replace the previous RustPDF control comments in the latest Windows release description with this block. Keep the rest of the notes.</p>
+<textarea id="out" readonly rows="7"></textarea>
+<button id="copy">Copy settings</button> &nbsp; <a id="edit" target="_blank" rel="noopener" href="https://github.com/badgujarkunal93-blip/rustpdf/releases">Open releases ↗</a>
+<p id="feedback" role="status"></p><small>Save on GitHub to apply. Release notes are public. Only repository editors can change them. This page never asks for credentials.</small>
+</section></main>
+<script>
+const el=id=>document.getElementById(id);
+function render(){
+ const news=el('news').checked;
+ el('fields').hidden=el('preview').hidden=!news;
+ const id=el('key').value.trim(),title=el('heading').value.trim(),text=el('message').value.trim().replace(/\s+/g,' ');
+ el('headline').textContent=title;el('copytext').textContent=text;
+ const valid=!news||(/^[a-zA-Z0-9_-]{1,64}$/.test(id)&&title&&text);
+ el('feedback').textContent=valid?'':'Enter a title, message and ID using letters, numbers, hyphens or underscores for the ID.';
+ el('copy').disabled=!valid;
+ const lines=['<!-- rustpdf-updates:'+(el('updates').checked?'on':'paused')+' -->','<!-- rustpdf-star:'+(el('star').checked?'on':'off')+' -->'];
+ if(news)lines.push('<!-- rustpdf-message:'+JSON.stringify({id,title,text}).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('--','\\u002d\\u002d')+' -->');
+ el('out').value=valid?lines.join('\n'):'';
+}
+function fresh(){el('key').value='news-'+Date.now();render()}
+el('fresh').onclick=fresh;fresh();
+let changed=false;
+document.oninput=()=>{changed=true;render()};
+el('copy').onclick=async()=>{el('out').select();try{await navigator.clipboard.writeText(el('out').value);el('feedback').textContent='Copied. Save the settings on GitHub to apply.'}catch{el('feedback').textContent='Press Ctrl+C to copy the selected block.'}};
+async function load(){
+ const res=await fetch('https://api.github.com/repos/badgujarkunal93-blip/rustpdf/releases?per_page=100');
+ const releases=await res.json();
+ const r=releases.filter(r=>!r.draft&&!r.prerelease&&/^v\d+\.\d+\.\d+$/.test(r.tag_name)&&r.assets.some(a=>a.state==='uploaded'&&a.size>0&&['RustPDF-windows-x64-portable.zip',...['Setup','Standalone'].map(k=>'RustPDF-'+r.tag_name.slice(1)+'-'+k+'-x64.exe')].includes(a.name))).sort((a,b)=>b.tag_name.localeCompare(a.tag_name,'en',{numeric:true}))[0];
+ el('edit').href='https://github.com/badgujarkunal93-blip/rustpdf/releases/edit/'+r.tag_name;
+ el('edit').textContent='Edit '+r.tag_name+' ↗';
+ const body=r.body||'';
+ el('status').textContent='Latest Windows release · '+r.tag_name;
+ if(changed)return;
+ el('updates').checked=!body.includes('<!-- rustpdf-updates:paused -->');
+ el('star').checked=body.includes('<!-- rustpdf-star:on -->');
+ const match=body.match(/<!-- rustpdf-message:(.*) -->/);
+ if(match){const m=JSON.parse(match[1]);el('news').checked=true;el('heading').value=m.title;el('message').value=m.text;el('key').value=m.id}
+ render();
+}
+load().catch(()=>el('status').textContent='Could not load settings. Check the latest Windows release manually before editing.');
+</script></html>

@@ -102,7 +102,7 @@ impl Setup {
                 None,
                 w!("open"),
                 &path,
-                w!("/SILENT /NORESTART /NOCLOSEAPPLICATIONS"),
+                w!("/VERYSILENT /NORESTART /NOCLOSEAPPLICATIONS"),
                 None,
                 SW_SHOWNORMAL,
             )
