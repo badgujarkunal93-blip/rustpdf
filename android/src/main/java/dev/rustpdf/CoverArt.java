@@ -1,17 +1,63 @@
 package dev.rustpdf;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.view.View;
+import android.view.ViewTreeObserver;
+import android.view.animation.LinearInterpolator;
 
 /** Render the cover at device resolution without loading a bitmap. */
 final class CoverArt extends View {
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    private final Rect visible = new Rect();
+    private final ValueAnimator drift = ValueAnimator.ofFloat(0,1);
+    private final ViewTreeObserver.OnScrollChangedListener scroll = this::updateMotion;
+    private boolean shown;
+    private float lift, sway;
 
     CoverArt(Context context) {
         super(context);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        drift.setDuration(5600);
+        drift.setRepeatCount(ValueAnimator.INFINITE);
+        drift.setInterpolator(new LinearInterpolator());
+        drift.addUpdateListener(a -> {
+            double phase = a.getAnimatedFraction()*2*Math.PI;
+            lift = (float)Math.sin(phase);
+            sway = (float)Math.cos(phase);
+            invalidate();
+        });
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getViewTreeObserver().addOnScrollChangedListener(scroll);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        getViewTreeObserver().removeOnScrollChangedListener(scroll);
+        drift.cancel();
+        super.onDetachedFromWindow();
+    }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        shown = visible;
+        updateMotion();
+    }
+
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+        super.onSizeChanged(w,h,oldW,oldH);
+        updateMotion();
+    }
+
+    private void updateMotion() {
+        if (shown && ValueAnimator.areAnimatorsEnabled() && getLocalVisibleRect(visible)) {
+            if (drift.isPaused()) drift.resume();
+            else if (!drift.isStarted()) drift.start();
+        } else if (drift.isRunning()) drift.pause();
     }
 
     private void box(Canvas c, float x, float y, float w, float h, float radius, int color) {
@@ -35,17 +81,20 @@ final class CoverArt extends View {
         c.translate((getWidth()-152*scale)/2,(getHeight()-150*scale)/2);
         c.scale(scale,scale);
         c.save();
-        c.rotate(23,85,77);
+        c.translate(0,-2*lift);
+        c.rotate(23+2*sway,85,77);
         box(c,54,27,73,101,10,0x70382792);
         box(c,52,21,73,101,10,0xffada2ff);
         c.restore();
         c.save();
-        c.rotate(6,78,80);
+        c.translate(0,-3*lift);
+        c.rotate(6+sway,78,80);
         box(c,44,28,73,100,10,0x64422699);
         box(c,43,22,73,100,10,0xffdedaff);
         c.restore();
         c.save();
-        c.rotate(-11,73,75);
+        c.translate(0,-4*lift);
+        c.rotate(-11-1.8f*sway,73,75);
         box(c,35,27,76,104,10,0x45271984);
         box(c,34,22,76,104,10,0xffcbc5ff);
         path.rewind();
@@ -67,6 +116,8 @@ final class CoverArt extends View {
         ink.setTypeface(Typeface.DEFAULT_BOLD);
         c.drawText("PDF",36,101,ink);
         c.restore();
-        spark(c,17,27,9); spark(c,129,117,8); spark(c,141,101,4);
+        spark(c,17,27,8+2*lift);
+        spark(c,129,117,7-2*lift);
+        spark(c,141,101,4+1.5f*sway);
     }
 }

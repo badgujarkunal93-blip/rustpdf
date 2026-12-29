@@ -11,6 +11,20 @@ final class Engine {
 
     private static native String run(String request);
 
+    interface ImportWork { void run(File batch) throws IOException; }
+
+    // A failed picker selection must not retain partial files or remove earlier selections.
+    static void importBatch(File workspace, ImportWork work) throws IOException {
+        File batch = Files.createTempDirectory(workspace.toPath(), "import-").toFile();
+        boolean complete = false;
+        try {
+            work.run(batch);
+            complete = true;
+        } finally {
+            if (!complete) clear(batch);
+        }
+    }
+
     static void copy(InputStream in, OutputStream out) throws IOException {
         byte[] buf = new byte[65536];
         for (int n; (n = in.read(buf)) != -1;) out.write(buf, 0, n);

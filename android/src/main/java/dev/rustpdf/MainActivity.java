@@ -31,6 +31,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Tool tool;
     private File folder, output;
     private PageView preview;
+    private ReadingHistory history;
+    private ReadingHistory.Entry reading;
+    private Uri readerUri;
+    private PageScrubber scrubber;
+    private final Runnable checkpoint=this::saveReading;
+
+    private void saveReading() {
+        root.removeCallbacks(checkpoint);
+        if(reading!=null && preview!=null) {
+            preview.remember(reading);
+            history.save();
+        }
+    }
     private int page;
     private TextView position;
     private boolean running, bound;
@@ -86,6 +99,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         previews=new Previews(this);
+        history=new ReadingHistory(this,io);
         preferences=getSharedPreferences("appearance",MODE_PRIVATE);
         night=preferences.getBoolean("night",(getResources().getConfiguration().uiMode & 48)==32);
         root=column();
@@ -111,8 +125,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // Remove abandoned private workspaces after an interrupted process.
         File[] old = getCacheDir().listFiles(f -> f.getName().startsWith("job-"));
         if (old != null) io.execute(() -> { for (File f : old) Engine.clear(f); });
-        home();
-        incoming(getIntent());
+        if(!incoming(getIntent()))home();
         if(Intent.ACTION_MAIN.equals(getIntent().getAction())) root.post(this::welcome);
     }
 
@@ -122,22 +135,30 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         incoming(intent);
     }
 
-    private void incoming(Intent intent) {
+    private boolean incoming(Intent intent) {
         Uri uri=intent.getData();
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || uri==null ||
-                !"content".equals(uri.getScheme()) || !"application/pdf".equalsIgnoreCase(intent.resolveType(this))) return;
-        if (running) {Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return;}
+                !"content".equals(uri.getScheme()) || !"application/pdf".equalsIgnoreCase(intent.resolveType(this))) return false;
+        if (running) {Toast.makeText(this,"Finish the current operation first",Toast.LENGTH_SHORT).show();return true;}
         Runnable readIncoming=()->{
             if (sheet!=null) sheet.dismiss();
-            home();
-            open(Tool.VIEW);
-            quickRead=true;
+            releaseJob();
+            exitReading();
+            if(splash!=null)splash.cancel();
+            cancelQuickPulse();
+            bottomBar=null;
+            root.removeAllViews();
+            progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            progress.setIndeterminate(true);
+            progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            root.addView(progress,-1,dp(4));
             external=true;
-            onActivityResult(1,RESULT_OK,new Intent().setData(uri));
+            directRead(uri);
         };
         if (tool==null || files.isEmpty()) readIncoming.run();
         else new AlertDialog.Builder(this).setMessage("Close the current document and open this PDF?")
             .setPositiveButton("Open",(d,i)->readIncoming.run()).setNegativeButton("Stay",null).show();
+        return true;
     }
 
     private int tab, group;
@@ -257,7 +278,35 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return v;
     }
 
+    private ImageView modeButton;
+    private ThemeSplash splash;
+    private boolean switchingMode;
+
+    private void switchMode() {
+        if (splash!=null) return;
+        splash=ThemeSplash.capture(root,modeButton);
+        night=!night;
+        preferences.edit().putBoolean("night",night).apply();
+        savedScroll=scroll.getScrollY();
+        switchingMode=true;
+        try {
+            palette();
+            home();
+        } finally { switchingMode=false; }
+        if (splash!=null) splash.start(root,()->splash=null);
+    }
+
+    @Override protected void onStop() {
+        finishRemoval(false);
+        saveReading();
+        cancelQuickPulse();
+        if (splash!=null) splash.cancel();
+        super.onStop();
+    }
+
     private void layout(String title) {
+        cancelQuickPulse();
+        if (!switchingMode && splash!=null) splash.cancel();
         exitReading();
         root.requestApplyInsets();
         bottomBar=null;
@@ -273,13 +322,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 space(header,10);
             }
             fill(header,text(title,24,INK,true));
-            header.addView(control(night?R.drawable.ic_sun:R.drawable.ic_moon,
-                    night?"Use light mode":"Use dark mode",()->{
-                night=!night;
-                preferences.edit().putBoolean("night",night).apply();
-                savedScroll=scroll.getScrollY();
-                palette();home();
-            }));
+            modeButton=control(night?R.drawable.ic_sun:R.drawable.ic_moon,
+                    night?"Use light mode":"Use dark mode",this::switchMode);
+            header.addView(modeButton);
             if (tab==0) header.addView(control(R.drawable.ic_search,"Search tools",()->section(1,true)));
         } else {
             header.addView(control(R.drawable.ic_arrow_left,"Back",this::navigateBack));
@@ -297,7 +342,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        reveal(body);
+        if (!switchingMode) reveal(body);
     }
 
     private EditText search;
@@ -332,6 +377,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        if (splash!=null) splash.cancel();
         super.onConfigurationChanged(config);
         root.requestApplyInsets();
         if(sheet!=null && sheet.isShowing()) {
@@ -369,7 +415,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         hero.addView(copy,new LinearLayout.LayoutParams(0,-2,1.24f));
         CoverArt art=new CoverArt(this);
         hero.addView(art,new LinearLayout.LayoutParams(0,dp(128),1));
-        tap(hero,()->{open(Tool.VIEW);quickRead=true;pick();});
+        tap(hero,()->directRead(null));
         body.addView(hero);
         LinearLayout heading=row();
         fill(heading,text("Quick tools",19,INK,true));
@@ -394,48 +440,174 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 tile.setBackground(shape(CARD,18,LINE));
                 tile.setGravity(Gravity.CENTER);
                 tile.setPadding(dp(2),dp(12),dp(2),dp(10));
-                tile.addView(badge(t),dp(42),dp(42));
+                ImageView badge=toolIcon(t,42,28);
+                tile.addView(badge);
                 space(tile,7);
                 TextView name=text(t.title,13,INK,true);
                 name.setGravity(Gravity.CENTER);
                 if (scale>1.15f) name.setMinLines(2);
                 tile.addView(name);
-                tap(tile,()->open(t));
+                tap(tile,()->quickOpen(t,badge));
                 line.addView(tile,new LinearLayout.LayoutParams(0,-2,1));
             }
             body.addView(line);
             space(body,9);
         }
         space(body,8);
+        LinearLayout recent=column();
+        body.addView(recent);
+        recentDocuments(recent);
         body.addView(text("More actions",19,INK,true));
         space(body,10);
         for (Tool t:new Tool[]{Tool.ORGANIZE,Tool.RENDER,Tool.NUMBERS,Tool.WATERMARK}) entry(body,t,false);
         menuRow(body,R.drawable.ic_settings,"Default PDF viewer",this::defaultViewer);
     }
 
-    private ImageView badge(Tool t) {
-        int i=switch(t) {
-            case MERGE, ORGANIZE, VIEW, OVERLAY, BOOKMARKS -> 0;
-            case SPLIT, REMOVE, REDACT, CROP, EMBEDDED -> 1;
-            case COMPRESS, EXTRACT, CLEAN, RESIZE, UNLOCK -> 2;
-            case IMAGES, RENDER, ROTATE, FLATTEN, WEB -> 3;
-            case SIGN, WATERMARK, METADATA, COMPARE, REPAIR -> 4;
-            default -> 5;
-        };
-        int[] colors=night?new int[]{0xffb9a7ff,0xffff99af,0xff71e2bf,0xff88bdff,0xffffbe73,0xffee9df6}:
-                new int[]{0xff6c45e4,0xffd63560,0xff008567,0xff246ad9,0xffc16304,0xffaa36b9};
-        int color=colors[i];
-        ImageView icon=icon(ICONS[t.ordinal()],color,22);
-        icon.setPadding(dp(9),dp(9),dp(9),dp(9));
-        icon.setBackground(shape((color&0xffffff)|0x20000000,14,0));
-        return icon;
+    private void recentDocuments(LinearLayout recent) {
+        recent.removeAllViews();
+        if(history.entries.isEmpty())return;
+        LinearLayout heading=row();
+        fill(heading,text("Recent PDFs",19,INK,true));
+        TextView clear=text("Clear all",14,ACCENT,true);
+        clear.setGravity(Gravity.CENTER);
+        clear.setPadding(dp(12),0,dp(12),0);
+        tap(clear,()->removeRecent(recent,null));
+        heading.addView(clear,-2,dp(48));
+        recent.addView(heading);
+        space(recent,4);
+        for(ReadingHistory.Entry entry:history.entries) {
+            LinearLayout item=row();
+            item.setBackground(shape(CARD,16,LINE));
+            item.setPadding(dp(12),dp(10),0,dp(10));
+            ImageView cover=icon(R.drawable.ic_file_text,ACCENT,24);
+            cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            item.addView(cover,dp(42),dp(56));
+            io.execute(()->{
+                Bitmap image=BitmapFactory.decodeFile(history.cover(entry).getPath());
+                if(image!=null)cover.post(()->{
+                    cover.setImageTintList(null);
+                    cover.setImageBitmap(image);
+                });
+            });
+            space(item,12);
+            LinearLayout details=column();
+            TextView title=text(entry.title,15,INK,true);
+            title.setSingleLine();
+            title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            details.addView(title);
+            space(details,3);
+            details.addView(text("Page "+(entry.page+1)+" of "+entry.total,12,MUTED,false));
+            fill(item,details);
+            Runnable remove=()->removeRecent(recent,entry);
+            item.addView(control(R.drawable.ic_x,"Remove "+entry.title+" from recents",remove));
+            tap(item,()->directRead(entry.uri));
+            SwipeRow swipe=new SwipeRow(this);
+            swipe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            swipe.addView(item,-1,-2);
+            swipe.setOnClickListener(v->remove.run());
+            recent.addView(swipe);
+            space(recent,9);
+        }
+        space(recent,8);
+    }
+
+    private View undoBar;
+    private final Runnable commitRemoval=()->finishRemoval(false);
+
+    private void finishRemoval(boolean undo) {
+        if(undoBar==null)return;
+        root.removeCallbacks(commitRemoval);
+        ((ViewGroup)undoBar.getParent()).removeView(undoBar);
+        undoBar=null;
+        history.finishRemoval(undo);
+    }
+
+    private void removeRecent(LinearLayout recent,ReadingHistory.Entry entry) {
+        int count=history.stageRemoval(entry);
+        recentDocuments(recent);
+        if(undoBar!=null) {
+            root.removeCallbacks(commitRemoval);
+            ((ViewGroup)undoBar.getParent()).removeView(undoBar);
+        }
+        LinearLayout bar=row();
+        undoBar=bar;
+        bar.setBackground(shape(INK,16,0));
+        bar.setElevation(dp(5));
+        bar.setPadding(dp(16),0,dp(4),0);
+        bar.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        String status=count==1?"Removed from recents":count+" removed from recents";
+        fill(bar,text(status,14,PAPER,false));
+        TextView undo=text("Undo",15,night?0xff4932b6:0xffcfc5ff,true);
+        undo.setGravity(Gravity.CENTER);
+        undo.setPadding(dp(16),0,dp(16),0);
+        tap(undo,()->{
+            finishRemoval(true);
+            recentDocuments(recent);
+        });
+        bar.addView(undo,-2,dp(48));
+        FrameLayout host=findViewById(android.R.id.content);
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        params.setMargins(root.getPaddingLeft(),0,root.getPaddingRight(),
+                root.getPaddingBottom()+bottomBar.getHeight()+dp(8));
+        host.addView(bar,params);
+        reveal(bar);
+        int timeout=5000;
+        if(Build.VERSION.SDK_INT>=29) {
+            android.view.accessibility.AccessibilityManager manager=getSystemService(android.view.accessibility.AccessibilityManager.class);
+            timeout=manager.getRecommendedTimeoutMillis(timeout,
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT |
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS);
+        }
+        root.postDelayed(commitRemoval,timeout);
+    }
+
+    private android.animation.ObjectAnimator quickPulse;
+
+    private void cancelQuickPulse() {
+        android.animation.ObjectAnimator pulse=quickPulse;
+        quickPulse=null;
+        if (pulse!=null) pulse.end();
+    }
+
+    private void quickOpen(Tool tool,ImageView icon) {
+        if (quickPulse!=null) return;
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            open(tool);
+            return;
+        }
+        quickPulse=android.animation.ObjectAnimator.ofPropertyValuesHolder(icon,
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X,1f,.89f,1.035f,1f),
+                android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y,1f,.89f,1.035f,1f));
+        quickPulse.setDuration(150);
+        quickPulse.setInterpolator(new android.view.animation.LinearInterpolator());
+        quickPulse.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (quickPulse!=animation) return;
+                quickPulse=null;
+                if (icon.isAttachedToWindow() && !running && !isFinishing()) open(tool);
+            }
+        });
+        quickPulse.start();
+    }
+
+    // The vector selectors follow the in-app palette independently of system night mode.
+    private ImageView toolIcon(Tool tool,int boxDp,int glyphDp) {
+        ImageView symbol=new ImageView(this);
+        symbol.setImageResource(ICONS[tool.ordinal()]);
+        symbol.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        symbol.setActivated(night);
+        int inset=(dp(boxDp)-dp(glyphDp))/2;
+        symbol.setLayoutParams(new LinearLayout.LayoutParams(dp(boxDp),dp(boxDp)));
+        symbol.setPadding(inset,inset,inset,inset);
+        symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return symbol;
     }
 
     private void entry(LinearLayout parent,Tool t,boolean stars) {
         LinearLayout line=row();
         line.setBackground(shape(CARD,18,LINE));
         line.setPadding(dp(11),dp(7),dp(7),dp(7));
-        line.addView(badge(t),dp(40),dp(40));
+        line.addView(toolIcon(t,40,24));
         space(line,12);
         fill(line,text(t.title,15,INK,true));
         if (stars) line.addView(star(t));
@@ -538,15 +710,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
 
+    // Direct opens already have a document or launch the Android picker themselves.
+    private void directRead(Uri uri) {
+        quickRead=true;
+        open(Tool.VIEW);
+        if(tool!=Tool.VIEW)return;
+        if(uri==null)pick();
+        else onActivityResult(1,RESULT_OK,new Intent().setData(uri));
+    }
+
     private void open(Tool choice) {
+        finishRemoval(false);
         getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
-        savedScroll=scroll.getScrollY();
+        savedScroll=scroll==null?0:scroll.getScrollY();
         tool=choice;
         returnPage=0;
         folder=new File(getCacheDir(),"job-"+UUID.randomUUID());
         if (!folder.mkdir()) { home(); error("Storage unavailable"); return; }
         output=new File(folder,"result."+choice.extension());
-        buildForm();
+        if(!quickRead)buildForm();
     }
 
     private void field(String spec) {
@@ -697,7 +879,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout intro=row();
         intro.setPadding(dp(14),dp(12),dp(14),dp(12));
         intro.setBackground(shape(CARD,20,LINE));
-        intro.addView(badge(tool),dp(48),dp(48));
+        intro.addView(toolIcon(tool,42,28));
         space(intro,8);
         fill(intro,label(tool.description,15,MUTED));
         body.addView(intro);
@@ -921,27 +1103,44 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if (uris.size()+files.size()>tool.maxFiles()) { error("Too many files"); return; }
             File dir=folder;
             boolean image=tool.image(files.size());
+            boolean reopening=uris.size()==1 && history.entries.stream().anyMatch(e->e.uri.equals(uris.get(0)));
             background(()->{
                 ArrayList<File> copies=new ArrayList<>();
                 ArrayList<String> labels=new ArrayList<>();
-                for (Uri uri:uris) {
-                    String mime=getContentResolver().getType(uri);
-                    String ext=!image?".pdf":"image/png".equals(mime)?".png":"image/webp".equals(mime)?".webp":".jpg";
-                    File f=File.createTempFile("source",ext,dir);
-                    try (InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(f)) {
-                        Engine.copy(in,out);
-                    }
-                    if (image) {
-                        BitmapFactory.Options opts=new BitmapFactory.Options();
-                        opts.inJustDecodeBounds=true;
-                        BitmapFactory.decodeFile(f.getPath(),opts);
-                        if (opts.outWidth<=0 || opts.outHeight<=0 || (long)opts.outWidth*opts.outHeight>24000000)
-                            throw new IOException("Choose a supported image up to 24 megapixels");
-                    }
-                    copies.add(f);
-                    labels.add(Objects.toString(name(uri),"Document"));
+                try {
+                    Engine.importBatch(dir, batch -> {
+                        for (Uri uri:uris) {
+                            String mime=getContentResolver().getType(uri);
+                            String ext=!image?".pdf":"image/png".equals(mime)?".png":"image/webp".equals(mime)?".webp":".jpg";
+                            File f=File.createTempFile("source",ext,batch);
+                            try (InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(f)) {
+                                if (in==null) throw new IOException("Cannot read this document. Try selecting it again.");
+                                Engine.copy(in,out);
+                            }
+                            if (image) {
+                                BitmapFactory.Options opts=new BitmapFactory.Options();
+                                opts.inJustDecodeBounds=true;
+                                BitmapFactory.decodeFile(f.getPath(),opts);
+                                if (opts.outWidth<=0 || opts.outHeight<=0 || (long)opts.outWidth*opts.outHeight>24000000)
+                                    throw new IOException("Choose a supported image up to 24 megapixels");
+                            }
+                            copies.add(f);
+                            labels.add(Objects.toString(name(uri),"Document"));
+                        }
+                    });
+                } catch(FileNotFoundException | SecurityException denied) {
+                    if(!reopening)throw denied;
+                    return ()->{
+                        home();
+                        new AlertDialog.Builder(this).setTitle("PDF unavailable")
+                                .setMessage("The file may have moved or access has changed. Select it again to continue.")
+                                .setNegativeButton("Close",null).setPositiveButton("Choose PDF",(d,i)->{
+                                    directRead(null);
+                                }).show();
+                    };
                 }
                 return ()->{
+                    if(tool==Tool.VIEW && files.isEmpty() && uris.size()==1)readerUri=uris.get(0);
                     files.addAll(copies);
                     names.addAll(labels);
                     if (quickRead && !files.isEmpty()) {quickRead=false;start();}
@@ -959,9 +1158,42 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if (out==null) throw new IOException("Cannot write to this destination");
                     java.nio.file.Files.copy(copy.toPath(),out);
                 }
-                return ()->Toast.makeText(this,"Saved a copy",Toast.LENGTH_LONG).show();
+                return this::savedCopy;
             });
         }
+    }
+
+    private View success;
+    private void savedCopy() {
+        FrameLayout host=findViewById(android.R.id.content);
+        if(success!=null)host.removeView(success);
+        LinearLayout message=row();
+        success=message;
+        message.setBackground(shape(0xff14664f,24,0));
+        message.setElevation(dp(5));
+        message.setPadding(dp(16),dp(12),dp(20),dp(12));
+        TextView tick=text("\u2713",18,Color.WHITE,true);
+        message.addView(tick);
+        space(message,9);
+        message.addView(text("Saved a copy",15,Color.WHITE,true));
+        FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+        params.bottomMargin=root.getPaddingBottom()+dp(28);
+        host.addView(message,params);
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.announceForAccessibility("Saved a copy");
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            message.setTranslationY(dp(12));
+            message.setAlpha(0);
+            message.animate().translationY(0).alpha(1).setDuration(180).start();
+            tick.setScaleX(.4f);
+            tick.setScaleY(.4f);
+            tick.animate().scaleX(1).scaleY(1).setInterpolator(new android.view.animation.OvershootInterpolator(1.4f))
+                    .setDuration(260).start();
+        }
+        message.postDelayed(()->message.animate().alpha(0).setDuration(160).withEndAction(()->{
+            host.removeView(message);
+            if(success==message)success=null;
+        }).start(),2200);
     }
 
     private Previews previews;
@@ -998,7 +1230,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         loading=null;
         previews.clear();
         busy(false);
-        refreshFiles(false);
+        if(list!=null)refreshFiles(false);
+        else if(external)finish();
+        else home();
     }
 
     private void read(File file,int initial) {
@@ -1019,6 +1253,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             loading=null;
             busy(false);
             if (bitmap==null) {
+                if(list==null)buildForm();
                 refreshFiles(false);
                 AlertDialog.Builder failure=new AlertDialog.Builder(this).setTitle("Cannot preview PDF")
                         .setMessage(error).setNegativeButton("Close",null);
@@ -1028,7 +1263,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 failure.show();
                 return;
             }
-            viewer(file,bitmap,total,Math.max(0,Math.min(total-1,initial)));
+            if(tool==Tool.VIEW)reading=history.remember(readerUri,names.get(files.indexOf(file)),total,bitmap);
+            viewer(file,bitmap,total,reading!=null?reading.page:Math.max(0,Math.min(total-1,initial)));
         });
     }
 
@@ -1041,6 +1277,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         if (hide) bars.hide(WindowInsetsCompat.Type.systemBars());
         else bars.show(WindowInsetsCompat.Type.systemBars());
+        if(scrubber!=null)scrubber.setVisibility(hide?View.GONE:View.VISIBLE);
         if (readerBar!=null) {
             readerBar.setVisibility(hide?View.GONE:View.VISIBLE);
             if (!hide) reveal(readerBar);
@@ -1085,14 +1322,30 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         root.addView(readerBar);
         root.addView(progress,-1,dp(3));
         progress.setVisibility(View.GONE);
+        PageScrubber rail=!redact && total>1?new PageScrubber(this,file,total,previews,p->preview.jump(p),PRIMARY,CARD,INK):null;
+        scrubber=rail;
         preview=new PageView(this,previews,file,total,first,p->{
+            if(rail!=scrubber || preview==null)return;
+            if(rail!=null)rail.page(p);
+            if(reading!=null) {
+                root.removeCallbacks(checkpoint);
+                root.postDelayed(checkpoint,400);
+            }
             page=p;
             position.setText(getString(R.string.page_counter,p+1,total));
         });
         if (!redact) preview.tapAction=()->setReading(!immersive);
         readerBar.setBackgroundColor(PAPER);
         root.setBackgroundColor(night?0xff0a0912:0xffe5e5f1);
-        root.addView(preview,new LinearLayout.LayoutParams(-1,0,1));
+        if(reading!=null)preview.restore(reading);
+        FrameLayout viewport=new FrameLayout(this);
+        viewport.addView(preview,-1,-1);
+        if(rail!=null) {
+            rail.setOnClickListener(v->jumpDialog(total));
+            rail.page(initial);
+            viewport.addView(rail,-1,-1);
+        }
+        root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));
         root.requestApplyInsets();
         page=initial;
         preview.jump(initial);
@@ -1545,7 +1798,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout line=row();
             line.setBackground(shape(CARD,18,LINE));
             line.setPadding(dp(10),dp(8),dp(10),dp(8));
-            line.addView(badge(t),dp(40),dp(40));
+            line.addView(toolIcon(t,40,24));
             space(line,12);
             fill(line,text(t==Tool.IMAGES?"Images to PDF · Choose images":t.title,15,INK,true));
             line.addView(icon(R.drawable.ic_chevron_right,MUTED,18),dp(18),dp(18));
@@ -1585,6 +1838,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void switchTool(Tool next) {
+        saveReading();
+        reading=null;
+        scrubber=null;
         previews.clear();
         files.clear();names.clear();fields.clear();
         preview=null;firstInput=null;pageField=null;
@@ -1791,7 +2047,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 Runnable update=work.call();
                 runOnUiThread(()->{if (id==sequence) { busy(false); update.run(); }});
             } catch (Exception | OutOfMemoryError e) {
-                runOnUiThread(()->{if (id==sequence) { busy(false); error(e.getMessage()); }});
+                runOnUiThread(()->{if (id==sequence) {
+                        busy(false);
+                        if(quickRead)home();
+                        error(e.getMessage());
+                    }});
             }
         });
     }
@@ -1857,6 +2117,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void releaseJob() {
+        finishRemoval(false);
+        saveReading();
+        reading=null;
+        readerUri=null;
+        scrubber=null;
         if (loading!=null) {loading.dismiss();loading=null;}
         sequence++;
         previews.clear();

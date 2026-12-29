@@ -140,6 +140,78 @@ public class ReaderTest {
         return null;
     }
 
+    @Test public void scrubberCommitsOnlyOnRelease() {
+        instrumentation.runOnMainSync(()->{
+            int[] selected={-1};
+            float dp=context.getResources().getDisplayMetrics().density;
+            PageScrubber rail=new PageScrubber(context,null,2500,new Previews(context),
+                    p->selected[0]=p,Color.BLUE,Color.WHITE,Color.BLACK);
+            android.widget.FrameLayout host=new android.widget.FrameLayout(context);
+            host.addView(rail);
+            rail.layout(0,0,720,1600);
+            long t=SystemClock.uptimeMillis();
+            for(int end:new int[]{MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP}) {
+                for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,end}) {
+                    MotionEvent e=MotionEvent.obtain(t,t+20,action,710,
+                            action==MotionEvent.ACTION_DOWN?32*dp:1599,0);
+                    assertTrue(rail.onTouchEvent(e));
+                    e.recycle();
+                    assertEquals(action==MotionEvent.ACTION_UP?2499:-1,selected[0]);
+                }
+            }
+        });
+    }
+
+    @Test public void swipeAndClearCanBeUndone() {
+        android.content.SharedPreferences prefs=context.getSharedPreferences("reading",Context.MODE_PRIVATE);
+        String previous=prefs.getString("recent",null);
+        ReadingHistory history=new ReadingHistory(context,Runnable::run);
+        history.entries.clear();
+        for(int i=0;i<2;i++) {
+            ReadingHistory.Entry entry=new ReadingHistory.Entry(
+                    android.net.Uri.parse("content://dev.rustpdf.debug.fixture/"+i),"sample"+i);
+            entry.title="Sample "+i+".pdf";
+            entry.total=9;
+            entry.page=4;
+            history.entries.add(entry);
+        }
+        history.save();
+        MainActivity a=(MainActivity)instrumentation.startActivitySync(
+                new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            instrumentation.waitForIdleSync();
+            View root=a.findViewById(android.R.id.content);
+            instrumentation.runOnMainSync(()->{
+                View row=find(root,"Sample 0.pdf");
+                while(!(row instanceof SwipeRow))row=(View)row.getParent();
+                long t=SystemClock.uptimeMillis();
+                int[] actions={MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP};
+                for(int i=0;i<3;i++) {
+                    MotionEvent event=MotionEvent.obtain(t,t+40*i,actions[i],
+                            row.getWidth()*(.75f-.30f*i),row.getHeight()/2f,0);
+                    row.dispatchTouchEvent(event);
+                    event.recycle();
+                }
+            });
+            SystemClock.sleep(350);
+            instrumentation.runOnMainSync(()->{
+                assertNull(find(root,"Sample 0.pdf"));
+                assertNotNull(find(root,"Sample 1.pdf"));
+                find(root,"Undo").performClick();
+                assertNotNull(find(root,"Sample 0.pdf"));
+                find(root,"Clear all").performClick();
+                assertNull(find(root,"Recent PDFs"));
+                find(root,"Undo").performClick();
+                assertNotNull(find(root,"Sample 0.pdf"));
+                assertNotNull(find(root,"Sample 1.pdf"));
+            });
+        } finally {
+            instrumentation.runOnMainSync(a::finish);
+            instrumentation.waitForIdleSync();
+            prefs.edit().putString("recent",previous).apply();
+        }
+    }
+
     @Test public void openToolScreens() {
         MainActivity a=(MainActivity)instrumentation.startActivitySync(
                 new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

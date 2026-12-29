@@ -117,6 +117,17 @@ final class PageView extends RecyclerView {
         }
     }
     int page() {return Math.max(current,0);}
+    void remember(ReadingHistory.Entry entry) {
+        if(current>=0) entry.page=current;
+        entry.zoom=zoom;
+        entry.pan=pan/getWidthForPage();
+    }
+
+    void restore(ReadingHistory.Entry entry) {
+        zoom=Math.min(5,Math.max(1,entry.zoom));
+        pan=entry.pan*getWidthForPage();
+    }
+
     void jump(int p) {
         if (p<0 || p>=count) return;
         stopScroll();

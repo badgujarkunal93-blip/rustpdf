@@ -1,4 +1,4 @@
-# RustPDF Android 0.5.5
+# RustPDF Android 0.6.0
 
 Android 8 (API 26) and later. The universal APK supports ARM64, ARMv7, x86 and x86-64 and updates earlier signed releases. Debug builds use a separate application ID.
 
@@ -7,6 +7,12 @@ The first launcher visit offers a skippable tour. Tap a tab or slide the selecto
 <img src="screenshots/home.png" width="220" alt="Home"> <img src="screenshots/dark.png" width="220" alt="Dark theme"> <img src="screenshots/tools.png" width="220" alt="Search and categories">
 
 ## Reader
+
+Open a PDF from another app to go straight to the reader. For multi-page PDFs, drag the edge handle to preview pages and release to jump. Tap it to enter a page number.
+
+Home shows up to five recent PDFs when the file provider grants lasting read access. Reopening one restores the page and zoom. RustPDF stores the file reference, title and reading position locally and caches a thumbnail. Swipe either way to remove an entry or tap **Clear all**. Tap **Undo** within five seconds while still on Home to restore removed entries. Removing entries releases their saved access and clears their thumbnails without deleting the original PDFs.
+
+A checkmark confirms when a copy finishes saving.
 
 Tap the page once to hide or show the toolbar and system bars. Scroll continuously, pinch or double-tap to zoom, pan, or select Fit width from the overflow menu. Tap the filename or page counter to jump to a number. Use the thumbnail grid to browse pages. The four squares open the searchable tool catalog. The download arrow saves a PDF copy, extracts selected pages or converts to text or images. Back returns from a tool to the original page. Images to PDF needs image inputs. Additional documents or a signature image must be selected when needed.
 
@@ -47,7 +53,7 @@ Gradle runs build-native.ps1 for all four ABIs, generates dependency notices fro
 
 ## Signing and updates
 
-Before copying an APK to `dist`, the release script checks the signature, pinned certificate, package, version, SDK levels, release mode and four native libraries. To verify an existing APK without a private key, run `./verify-release.ps1 -Apk ../dist/RustPDF-0.5.5-universal.apk` from this directory. A new signing identity requires an explicit review of the certificate fingerprint in `verify-release.ps1` and upgrade compatibility.
+Before copying an APK to `dist`, the release script checks the signature, pinned certificate, package, version, SDK levels, release mode and four native libraries. To verify an existing APK without a private key, run `./verify-release.ps1 -Apk ../dist/RustPDF-0.6.0-universal.apk` from this directory. A new signing identity requires an explicit review of the certificate fingerprint in `verify-release.ps1` and upgrade compatibility.
 
 Run ./release.ps1 under the original Windows account. It uses the existing key in the user profile under .android/rustpdf-release and writes one signed universal APK to dist. The password is encrypted with Windows DPAPI. Do not commit the key, its password or any secrets. Securely back up the PKCS12 file and store its password separately in a password manager. A copy of the DPAPI file alone may be unusable on another account or machine. Use -Initialize only for a new signing identity. A different key cannot update this installation. Increase versionCode for future releases.
 
@@ -65,4 +71,4 @@ Run `./gradlew.bat connectedDebugAndroidTest` from this directory on Windows wit
 
 ## Android updates
 
-Increment versionCode and versionName, then run ./release.ps1 using the same signing key. Publish a stable GitHub release tagged android-v0.5.5 for version 0.5.5 with RustPDF-0.5.5-universal.apk attached. Substitute the new version in both names. Standard v0.5.5 tags also work. Starting with 0.5.4 the launcher checks the 30 most recent releases daily. Users confirm installation in Android.
+Increment versionCode and versionName, then run ./release.ps1 using the same signing key. Publish a stable GitHub release tagged android-v0.6.0 for version 0.6.0 with RustPDF-0.6.0-universal.apk attached. Substitute the new version in both names. Standard v0.6.0 tags also work. Starting with 0.5.4 the launcher checks the 30 most recent releases daily. Users confirm installation in Android.
