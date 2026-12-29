@@ -1444,6 +1444,10 @@ impl RustPdfApp {
     fn sig_texture(&mut self, ctx: &egui::Context) -> Option<(egui::TextureHandle, bool)> {
         let full = self.sig_full.clone()?;
         let want = self.sig_bg_setting().map(|s| (s * 100.0).round() as u32);
+        // A job for a setting no longer selected must not overwrite the current preview.
+        if self.sig_proc.as_ref().is_some_and(|job| job.key != want) {
+            self.sig_proc = None;
+        }
         if let Some(job) = &self.sig_proc {
             match job.rx.try_recv() {
                 Ok(rgba) => {
@@ -10095,6 +10099,29 @@ fn sign_clicks_beside_the_page_do_not_move_the_signature() {
 
     click(&mut app, &mut t, sig.center() - Vec2::new(0.0, 120.0));
     assert!(app.sig_y_pct > before.1, "a click on the page above moves the signature up");
+}
+
+#[cfg(test)]
+#[test]
+fn sign_preview_drops_job_for_setting_switched_away_from() {
+    let ctx = egui::Context::default();
+    let mut app = sign_ui_app(0.5, 0.5);
+    app.sig_full = Some(Arc::new(image::DynamicImage::new_rgb8(64, 32)));
+    app.sig_remove_bg = false;
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while !matches!(app.sig_texture(&ctx), Some((_, false))) {
+        assert!(Instant::now() < deadline, "preview never rendered");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Switch to another setting and straight back before its job can finish.
+    app.sig_remove_bg = true;
+    let _ = app.sig_texture(&ctx);
+    assert!(app.sig_proc.is_some(), "the new setting starts a job");
+    app.sig_remove_bg = false;
+    let (_, stale) = app.sig_texture(&ctx).expect("preview kept");
+    assert!(!stale, "the cached preview matches the selected setting again");
+    assert!(app.sig_proc.is_none(), "the outdated job must be dropped, not applied later");
 }
 
 #[cfg(test)]
