@@ -3248,11 +3248,23 @@ pub fn signature_placement(
 /// Paper colour is estimated per region (brightest pixels of each cell), so shadows and
 /// uneven lighting in phone photos are removed as well. `strength` (0..=1) raises how much
 /// darker than the paper a pixel must be to count as ink. Existing transparency is kept.
+#[allow(dead_code)]
 pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::RgbaImage {
+    remove_signature_background_cancellable(img, strength, None)
+        .expect("background removal only fails when cancelled")
+}
+
+/// [`remove_signature_background`] that stops early with an error once `cancel` is set.
+pub fn remove_signature_background_cancellable(
+    img: &DynamicImage,
+    strength: f32,
+    cancel: Option<&AtomicBool>,
+) -> Result<image::RgbaImage> {
+    check_cancel(cancel)?;
     let mut out = img.to_rgba8();
     let (w, h) = out.dimensions();
     if w == 0 || h == 0 {
-        return out;
+        return Ok(out);
     }
     let lum = |p: &[u8]| (299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32) / 1000;
 
@@ -3260,8 +3272,10 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
     let cell = (w.max(h) / 12).max(8);
     let (gw, gh) = (w.div_ceil(cell) as usize, h.div_ceil(cell) as usize);
     let mut grid: Vec<[f32; 3]> = vec![[255.0; 3]; gw * gh];
-    let mut samples: Vec<(u32, [u8; 3])> = Vec::with_capacity((cell * cell) as usize);
+    let mut samples: Vec<(u32, [u8; 3])> =
+        Vec::with_capacity(cell.min(w) as usize * cell.min(h) as usize);
     for gy in 0..gh {
+        check_cancel(cancel)?;
         for gx in 0..gw {
             samples.clear();
             let (x0, y0) = (gx as u32 * cell, gy as u32 * cell);
@@ -3287,10 +3301,11 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
         }
     }
 
-    // A cell covered entirely by a bold stroke looks like dark or coloured "paper". Such a
-    // cell is much darker, or much more colourful, than its brightest neighbouring paper
-    // cell, whereas shadows change gradually from cell to cell. Ink cells are found
-    // iteratively (so blobs are peeled from the outside in), then filled from neighbours.
+    // A cell covered entirely by a bold stroke looks like coloured or very dark "paper".
+    // Shadows, even with sharp edges, stay neutral and are rarely below ~40% of the paper's
+    // brightness, so moderately darker neutral cells are kept as paper. Ink cells are found
+    // from the outside in: each is replaced by its neighbours' paper estimate, so the centre
+    // of a thick stroke is then compared with paper rather than with more ink.
     let cell_lum = |c: &[f32; 3]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
     let chroma = |c: &[f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
     let neighbours = |i: usize| {
@@ -3302,33 +3317,35 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
             })
             .map(move |(x, y)| y as usize * gw + x as usize)
     };
-    let mut by_lum = grid.clone();
-    by_lum.sort_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)));
-    let typical = by_lum[by_lum.len() / 2];
-    let mut paper = vec![true; grid.len()];
-    for _ in 0..gw.max(gh) {
-        let prev = paper.clone();
-        for i in (0..grid.len()).filter(|&i| prev[i]) {
-            let reference = neighbours(i)
-                .filter(|&j| prev[j])
-                .map(|j| grid[j])
-                .max_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)))
-                .unwrap_or(typical);
-            if cell_lum(&grid[i]) < 0.75 * cell_lum(&reference)
-                || chroma(&grid[i]) > chroma(&reference) + 40.0
-            {
-                paper[i] = false;
-            }
-        }
-        if paper == prev {
+    let brightest = |cells: &[[f32; 3]], it: &mut dyn Iterator<Item = usize>| {
+        it.map(|j| cells[j])
+            .max_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)))
+    };
+    let mut ink = vec![false; grid.len()];
+    loop {
+        check_cancel(cancel)?;
+        let flagged: Vec<usize> = (0..grid.len())
+            .filter(|&i| !ink[i])
+            .filter(|&i| {
+                brightest(&grid, &mut neighbours(i)).is_some_and(|r| {
+                    chroma(&grid[i]) > chroma(&r) + 40.0
+                        || cell_lum(&grid[i]) < 0.35 * cell_lum(&r)
+                })
+            })
+            .collect();
+        if flagged.is_empty() {
             break;
         }
-    }
-    if !paper.iter().any(|&p| p) {
-        grid.fill(typical);
-    } else {
-        while paper.iter().any(|&p| !p) {
-            let prev = paper.clone();
+        for &i in &flagged {
+            ink[i] = true;
+        }
+        let mut known: Vec<bool> = (0..grid.len()).map(|i| !flagged.contains(&i)).collect();
+        if !known.iter().any(|&k| k) {
+            grid.fill([255.0; 3]);
+            break;
+        }
+        while known.iter().any(|&k| !k) {
+            let prev = known.clone();
             for i in (0..grid.len()).filter(|&i| !prev[i]) {
                 let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
                 for j in neighbours(i).filter(|&j| prev[j]) {
@@ -3339,11 +3356,23 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
                 }
                 if n > 0.0 {
                     grid[i] = acc.map(|v| v / n);
-                    paper[i] = true;
+                    known[i] = true;
                 }
             }
         }
     }
+
+    // Take the darkest paper estimate around each cell, so a sharp lighting boundary does
+    // not make the brighter side's paper colour bleed over the darker side.
+    let grid: Vec<[f32; 3]> = (0..grid.len())
+        .map(|i| {
+            std::iter::once(i)
+                .chain(neighbours(i))
+                .map(|j| grid[j])
+                .min_by(|a, b| cell_lum(a).total_cmp(&cell_lum(b)))
+                .unwrap_or(grid[i])
+        })
+        .collect();
 
     let strength = strength.clamp(0.0, 1.0);
     let lo = 0.06 + 0.30 * strength;
@@ -3354,6 +3383,9 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
         (i0, (i0 + 1).min(n - 1), f - i0 as f32)
     };
     for y in 0..h {
+        if y % 64 == 0 {
+            check_cancel(cancel)?;
+        }
         let (y0, y1, ty) = axis(y, gh);
         for x in 0..w {
             let (x0, x1, tx) = axis(x, gw);
@@ -3381,9 +3413,8 @@ pub fn remove_signature_background(img: &DynamicImage, strength: f32) -> image::
             px.0[3] = (coverage * px.0[3] as f32).round() as u8;
         }
     }
-    out
+    Ok(out)
 }
-
 /// Stamp a signature image onto a specific 1-based page.
 #[allow(dead_code)]
 pub fn sign_pdf(
@@ -3422,6 +3453,25 @@ pub fn sign_pdf_cancellable(
     cancel: Option<&AtomicBool>,
 ) -> Result<()> {
     check_cancel(cancel)?;
+    let sig = load_image_with_exif_orientation(sig_image)?;
+    sign_pdf_image_cancellable(
+        input, &sig, output, target_page, x_pct, y_pct, width_pt, remove_bg, cancel,
+    )
+}
+
+/// [`sign_pdf_cancellable`] with an already decoded, orientation-corrected signature image.
+pub fn sign_pdf_image_cancellable(
+    input: &Path,
+    sig_image: &DynamicImage,
+    output: &Path,
+    target_page: u32,
+    x_pct: f32,
+    y_pct: f32,
+    width_pt: f32,
+    remove_bg: Option<f32>,
+    cancel: Option<&AtomicBool>,
+) -> Result<()> {
+    check_cancel(cancel)?;
     let mut doc = load_editable_pdf(input)?;
     let pages = doc.get_pages();
     let page_id = *pages.get(&target_page).ok_or_else(|| {
@@ -3432,12 +3482,18 @@ pub fn sign_pdf_cancellable(
         )
     })?;
 
-    let mut dyn_img = load_image_with_exif_orientation(sig_image)?;
-    if let Some(strength) = remove_bg {
-        dyn_img = DynamicImage::ImageRgba8(remove_signature_background(&dyn_img, strength));
-    }
+    let cleaned;
+    let dyn_img = match remove_bg {
+        Some(strength) => {
+            cleaned = DynamicImage::ImageRgba8(remove_signature_background_cancellable(
+                sig_image, strength, cancel,
+            )?);
+            &cleaned
+        }
+        None => sig_image,
+    };
     check_cancel(cancel)?;
-    let (img_id, w_px, h_px) = add_image_xobject_to_doc(&mut doc, &dyn_img)?;
+    let (img_id, w_px, h_px) = add_image_xobject_to_doc(&mut doc, dyn_img)?;
 
     let geom = get_page_geometry(&doc, page_id).unwrap_or(PageGeometry {
         x0: 0.0,

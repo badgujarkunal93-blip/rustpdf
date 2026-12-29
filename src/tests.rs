@@ -1006,6 +1006,50 @@ fn sign_remove_background_clears_shadowed_paper_and_keeps_ink() {
 }
 
 #[test]
+fn sign_remove_background_handles_extremely_thin_images() {
+    // Cells scale with the longest edge, so a very wide 1 px strip has huge, flat cells.
+    let img = image::DynamicImage::ImageRgb8(RgbImage::from_pixel(800_000, 1, Rgb([240; 3])));
+    let out = pdf_engine::remove_signature_background(&img, 0.5);
+    assert_eq!(out.dimensions(), (800_000, 1));
+    assert_eq!(out.get_pixel(400_000, 0).0[3], 0);
+}
+
+#[test]
+fn sign_remove_background_keeps_centre_of_thick_coloured_band() {
+    let mut img = RgbImage::from_pixel(240, 160, Rgb([240, 240, 240]));
+    for y in 40..120 {
+        for x in 0..240 {
+            img.put_pixel(x, y, Rgb([100, 160, 200]));
+        }
+    }
+    let out = pdf_engine::remove_signature_background(&image::DynamicImage::ImageRgb8(img), 0.5);
+    assert_eq!(out.get_pixel(120, 10).0[3], 0, "paper must be transparent");
+    for (x, y) in [(120, 45), (120, 80), (5, 100)] {
+        assert_eq!(out.get_pixel(x, y).0[3], 255, "band at ({x},{y}) must stay opaque");
+    }
+}
+
+#[test]
+fn sign_remove_background_clears_hard_shadow_edge() {
+    // Paper steps from bright to shadowed halfway across; an ink stroke crosses the edge.
+    let img = RgbImage::from_fn(240, 80, |x, y| {
+        if (60..64).contains(&y) {
+            Rgb([20, 30, 110])
+        } else if x < 120 {
+            Rgb([240, 240, 240])
+        } else {
+            Rgb([100, 100, 100])
+        }
+    });
+    let out = pdf_engine::remove_signature_background(&image::DynamicImage::ImageRgb8(img), 0.5);
+    let opaque: Vec<u32> = (0..240).filter(|&x| out.get_pixel(x, 40).0[3] > 0).collect();
+    assert!(opaque.is_empty(), "shadowed paper became ink at x = {opaque:?}");
+    for x in [10, 118, 122, 230] {
+        assert_eq!(out.get_pixel(x, 62).0[3], 255, "ink at x={x} must stay opaque");
+    }
+}
+
+#[test]
 fn sign_remove_background_keeps_bold_coloured_strokes() {
     // A light-blue band thick enough to cover whole sampling cells.
     let mut img = RgbImage::from_pixel(240, 80, Rgb([240, 240, 240]));
