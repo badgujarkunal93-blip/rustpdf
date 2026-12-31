@@ -15,7 +15,7 @@ bin="$contents/MacOS/rustpdf"
 icons="$stage/RustPDF.iconset"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$icons" dist
 lipo -create "target/$arm/release/rustpdf" "target/$intel/release/rustpdf" -output "$bin"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
 cp LICENSE assets/lucide-LICENSE.txt "$contents/Resources/"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" assets/rustpdf.png --out "$icons/icon_${size}x${size}.png" >/dev/null
