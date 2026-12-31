@@ -673,7 +673,7 @@ pub struct RustPdfApp {
 
     // Sign PDF
     sig_image: Option<PathBuf>,
-    sig_aspect: Option<f32>,
+    sig_preview: Option<preview::SignaturePreview>,
     sig_page: u32,
     sig_x_pct: f32,
     sig_y_pct: f32,
@@ -709,6 +709,8 @@ pub struct RustPdfApp {
 
     // Phase 3: Persistence, Settings, Shortcuts, Errors
     config: crate::config::AppConfig,
+    #[cfg(windows)]
+    android_download: android_download::AndroidDownload,
     show_shortcuts: bool,
     last_error_raw: Option<String>,
     viewer: crate::viewer::ViewerState,
@@ -838,7 +840,7 @@ impl Default for RustPdfApp {
             second_pdf: None,
             compare_report: None,
             sig_image: None,
-            sig_aspect: None,
+            sig_preview: None,
             sig_page: 1,
             sig_x_pct: 0.72,
             sig_y_pct: 0.14,
@@ -862,6 +864,8 @@ impl Default for RustPdfApp {
             new_bm_title: String::new(),
             new_bm_page: 1,
             config: crate::config::AppConfig::default(),
+            #[cfg(windows)]
+            android_download: Default::default(),
             show_shortcuts: false,
             last_error_raw: None,
             viewer: crate::viewer::ViewerState::default(),
@@ -874,6 +878,8 @@ impl Default for RustPdfApp {
     }
 }
 
+#[cfg(windows)]
+mod android_download;
 mod background;
 mod batch;
 mod compression;
@@ -1283,19 +1289,6 @@ impl RustPdfApp {
         Ok(())
     }
 
-    fn compute_image_aspect(path: &Path) -> Option<f32> {
-        let reader = image::ImageReader::open(path)
-            .ok()?
-            .with_guessed_format()
-            .ok()?;
-        let (w, h) = reader.into_dimensions().ok()?;
-        if w == 0 || h == 0 {
-            None
-        } else {
-            Some((h as f32) / (w as f32))
-        }
-    }
-
     fn selected_page_transforms(&self) -> Vec<PageTransform> {
         let mut indices: Vec<usize> = self
             .organize_selected
@@ -1588,7 +1581,7 @@ impl RustPdfApp {
             }
             Tool::Sign => {
                 if let Some(img) = imgs.into_iter().next() {
-                    self.sig_aspect = Self::compute_image_aspect(&img);
+                    self.sig_preview = None;
                     self.sig_image = Some(img);
                 } else if let Some(p) = pdfs.into_iter().next() {
                     self.load_single_pdf(p);

@@ -1,6 +1,6 @@
 [package]
 name = "rustpdf"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2021"
 description = "Ultra-fast, offline-first PDF24-style PDF toolkit built in Rust"
 

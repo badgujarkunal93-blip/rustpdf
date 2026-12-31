@@ -106,7 +106,7 @@ impl RustPdfApp {
                 self.compare_report = None;
             }
             DialogResult::File(DialogTarget::SignImage, Some(f)) => {
-                self.sig_aspect = Self::compute_image_aspect(&f);
+                self.sig_preview = None;
                 self.sig_image = Some(f);
             }
 

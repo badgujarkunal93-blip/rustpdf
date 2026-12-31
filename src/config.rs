@@ -138,6 +138,7 @@ pub struct AppConfig {
     pub preview_quality: PreviewQuality,
     pub enable_local_log: bool,
     pub first_run_dismissed: bool,
+    pub android_prompt_seen: bool,
     pub quick_open_hotkey: QuickOpenHotkey,
     pub favorites: Vec<String>,
     pub recent_tools: Vec<String>,
@@ -156,6 +157,7 @@ impl Default for AppConfig {
             preview_quality: PreviewQuality::Balanced,
             enable_local_log: true,
             first_run_dismissed: false,
+            android_prompt_seen: false,
             quick_open_hotkey: QuickOpenHotkey::Off,
             favorites: vec![
                 "Merge".into(),
@@ -371,6 +373,10 @@ impl AppConfig {
             self.first_run_dismissed
         ));
         s.push_str(&format!(
+            "  \"android_prompt_seen\": {},\n",
+            self.android_prompt_seen
+        ));
+        s.push_str(&format!(
             "  \"quick_open_hotkey\": \"{}\",\n",
             self.quick_open_hotkey.as_str()
         ));
@@ -441,6 +447,9 @@ impl AppConfig {
         }
         if let Some(v) = find_json_value(src, "first_run_dismissed").and_then(parse_json_bool) {
             cfg.first_run_dismissed = v;
+        }
+        if let Some(v) = find_json_value(src, "android_prompt_seen").and_then(parse_json_bool) {
+            cfg.android_prompt_seen = v;
         }
         if let Some(v) = find_json_value(src, "quick_open_hotkey").and_then(parse_json_string) {
             cfg.quick_open_hotkey = QuickOpenHotkey::from_str(&v);

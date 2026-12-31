@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn load_image_with_exif_orientation(path: &Path) -> Result<DynamicImage> {
+pub(crate) fn load_image_with_exif_orientation(path: &Path) -> Result<DynamicImage> {
     let reader = ImageReader::open(path)
         .with_context(|| format!("Failed to open image {}", path.display()))?
         .with_guessed_format()

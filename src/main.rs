@@ -83,6 +83,10 @@ fn main() -> eframe::Result<()> {
                     app.open_cli_pdf(pdf_path);
                 }
             }
+            #[cfg(windows)]
+            if cli_pdf.is_none() {
+                app.offer_android_download();
+            }
             Ok(Box::new(app))
         }),
     )

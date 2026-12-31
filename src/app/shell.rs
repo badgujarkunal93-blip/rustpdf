@@ -106,7 +106,11 @@ impl eframe::App for RustPdfApp {
 
         let is_hovering_files = !is_busy && ctx.input(|i| !i.raw.hovered_files.is_empty());
 
-        if !is_busy {
+        #[cfg(windows)]
+        let android_open = self.android_download.open;
+        #[cfg(not(windows))]
+        let android_open = false;
+        if !is_busy && !android_open {
             let (ctrl_k, ctrl_o, ctrl_s, alt_space, esc, qmark, alt_left, alt_right) =
                 ctx.input(|i| {
                     (
@@ -527,8 +531,12 @@ impl eframe::App for RustPdfApp {
                         self.navigate_to(Tool::Settings);
                     }
 
-                    if !compact_sidebar && ui.available_height() > 40.0 {
-                        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                        #[cfg(windows)]
+                        if self.android_download.sidebar(ui, compact_sidebar) {
+                            self.android_download.open = true;
+                        }
+                        if !compact_sidebar && ui.available_height() > 24.0 {
                             ui.horizontal(|ui| {
                                 ui.add_space(SP_4);
                                 let (r, _) =
@@ -536,8 +544,8 @@ impl eframe::App for RustPdfApp {
                                 icons::paint_ui_icon(ui.painter(), r, UiIcon::Shield, t.success);
                                 ui.label(theme::type_caption("Files stay on this device", t));
                             });
-                        });
-                    }
+                        }
+                    });
                 });
         }
 
@@ -587,6 +595,18 @@ impl eframe::App for RustPdfApp {
                         });
                 }
             });
+
+        #[cfg(windows)]
+        if self.android_download.open && !is_busy && !is_hovering_files
+            && self.password_prompt_path.is_none() && self.pending_overwrite.is_none()
+            && self.pending_clear_queue.is_none() && !self.show_shortcuts
+        {
+            self.android_download.show(ctx);
+            if !self.android_download.open && !self.config.android_prompt_seen {
+                self.config.android_prompt_seen = true;
+                self.save_settings();
+            }
+        }
 
         // 5. Tokenized Processing Modal Overlay
         if let Some(task) = &mut self.processing {

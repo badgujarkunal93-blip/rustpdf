@@ -2259,6 +2259,7 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
         preview_quality: PreviewQuality::High,
         enable_local_log: false,
         first_run_dismissed: true,
+        android_prompt_seen: true,
         window_width: 1280.0,
         window_height: 800.0,
         default_output_dir: Some(PathBuf::from(r"C:\Temp\Out")),
@@ -2274,6 +2275,7 @@ fn phase3_config_json_roundtrip_and_friendly_errors() {
     assert_eq!(parsed.preview_quality, PreviewQuality::High);
     assert!(!parsed.enable_local_log);
     assert!(parsed.first_run_dismissed);
+    assert!(parsed.android_prompt_seen);
     assert_eq!(parsed.window_width, 1280.0);
     assert_eq!(parsed.window_height, 800.0);
     assert_eq!(

@@ -268,10 +268,6 @@ impl RustPdfApp {
             let crop_t = self.crop_top;
             let crop_b = self.crop_bottom;
             let sig_page = self.sig_page;
-            let sig_w_pt = self.sig_width_pt;
-            let sig_aspect = self.sig_aspect;
-            let sig_x = self.sig_x_pct;
-            let sig_y = self.sig_y_pct;
             let mut clicked_display_idx: Option<usize> = None;
 
             egui::ScrollArea::both()
@@ -655,31 +651,7 @@ impl RustPdfApp {
                                 );
                             }
                             Tool::Sign if sig_page as usize == *orig_page_1based => {
-                                let px_per_pt = page_rect.width() / pw.max(1.0);
-                                let sw = (sig_w_pt * px_per_pt).clamp(24.0, page_rect.width());
-                                let aspect = sig_aspect.unwrap_or(0.35);
-                                let sh = (sw * aspect).clamp(12.0, page_rect.height());
-                                let sx = page_rect.left()
-                                    + (page_rect.width() - sw) * sig_x.clamp(0.0, 1.0);
-                                let sy = page_rect.bottom()
-                                    - sh
-                                    - (page_rect.height() - sh) * sig_y.clamp(0.0, 1.0);
-                                let srect =
-                                    Rect::from_min_size(Pos2::new(sx, sy), Vec2::new(sw, sh));
-                                ui.painter().rect(
-                                    srect,
-                                    3.0,
-                                    t.accent_soft.linear_multiply(0.9),
-                                    Stroke::new(1.5_f32, t.accent),
-                                    StrokeKind::Middle,
-                                );
-                                ui.painter().text(
-                                    srect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "SIGNATURE",
-                                    theme::font_micro(),
-                                    t.accent,
-                                );
+                                self.signature_overlay(ui, page_rect, pw, ph, t.accent);
                             }
                             _ => {}
                         }
@@ -694,6 +666,232 @@ impl RustPdfApp {
 
         for (pidx, bpx) in to_request {
             self.request_lazy_page(pidx, bpx);
+        }
+    }
+}
+
+pub(super) type SignaturePreview = Arc<OnceLock<Result<(egui::TextureHandle, f32), String>>>;
+
+fn load_signature(ctx: egui::Context, path: PathBuf) -> SignaturePreview {
+    let pending = SignaturePreview::default();
+    let result = pending.clone();
+    rayon::spawn(move || {
+        let image = pdf_engine::load_image_with_exif_orientation(&path).map(|img| {
+            let aspect = img.height() as f32 / img.width() as f32;
+            let rgba = img.thumbnail(1024, 1024).into_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+            (
+                ctx.load_texture("signature", pixels, egui::TextureOptions::LINEAR),
+                aspect,
+            )
+        });
+        let _ = result.set(image.map_err(|e| e.to_string()));
+        ctx.request_repaint();
+    });
+    pending
+}
+
+// Work in preview coordinates. A corner's signs point away from its fixed opposite.
+fn adjust_signature(
+    page: Rect,
+    rect: Rect,
+    delta: Vec2,
+    corner: Option<Vec2>,
+    limits: (f32, f32),
+) -> Rect {
+    if let Some(dir) = corner {
+        let anchor = rect.center() - rect.size() * dir * 0.5;
+        let room = (page.center() - anchor) * dir + page.size() * 0.5;
+        let ratio = rect.height() / rect.width();
+        let axis = dir * Vec2::new(1., ratio);
+        let max = limits.1.min(room.x).min(room.y / ratio).max(0.);
+        let width =
+            (rect.width() + delta.dot(axis) / axis.length_sq()).clamp(limits.0.min(max), max);
+        Rect::from_two_pos(anchor, anchor + axis * width)
+    } else {
+        let top_left = (rect.min + delta).min(page.max - rect.size()).max(page.min);
+        Rect::from_min_size(top_left, rect.size())
+    }
+}
+
+impl RustPdfApp {
+    fn signature_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        page: Rect,
+        pw: f32,
+        ph: f32,
+        color: Color32,
+    ) {
+        let Some(path) = &self.sig_image else { return };
+        let pending = self
+            .sig_preview
+            .get_or_insert_with(|| load_signature(ui.ctx().clone(), path.clone()));
+        let Some(result) = pending.get() else { return };
+        let Ok((tex, aspect)) = result else {
+            ui.painter().text(
+                page.center(),
+                egui::Align2::CENTER_CENTER,
+                "Cannot preview signature",
+                theme::font_caption(),
+                Color32::RED,
+            );
+            return;
+        };
+        let scale = page.width() / pw.max(1.);
+        let max_pt = 320_f32.min(pw).min(ph / aspect);
+        if max_pt <= 0. || scale <= 0. {
+            return;
+        }
+        let width = self.sig_width_pt.min(max_pt);
+        let size = Vec2::new(width * scale, width * aspect * page.height() / ph);
+        let offset = (page.size() - size) * Vec2::new(self.sig_x_pct, 1. - self.sig_y_pct);
+        let mut rect = Rect::from_min_size(page.min + offset, size);
+        let id = ui.make_persistent_id(("sign", self.sig_page));
+        let body = ui
+            .interact(rect.expand(3.), id, Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::Grab);
+        let corners = [
+            Vec2::new(-1., -1.),
+            Vec2::new(1., -1.),
+            Vec2::new(-1., 1.),
+            Vec2::new(1., 1.),
+        ];
+        // Pointer movement before the press may arrive in the same frame.
+        let delta = |response: &egui::Response| {
+            if response.drag_started() {
+                return ui.input(
+                    |i| match (i.pointer.interact_pos(), i.pointer.press_origin()) {
+                        (Some(pos), Some(origin)) => pos - origin,
+                        _ => Vec2::ZERO,
+                    },
+                );
+            }
+            response.drag_delta()
+        };
+        let mut action = body.dragged().then(|| (None, delta(&body)));
+        for (index, dir) in corners.into_iter().enumerate() {
+            let center = rect.center() + size * dir * 0.5;
+            let cursor = if dir.x == dir.y {
+                egui::CursorIcon::ResizeNwSe
+            } else {
+                egui::CursorIcon::ResizeNeSw
+            };
+            let handle = ui
+                .interact(
+                    Rect::from_center_size(center, Vec2::splat(14.)),
+                    id.with(index),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(cursor);
+            if handle.dragged() {
+                action = Some((Some(dir), delta(&handle)));
+            }
+        }
+        if let Some((corner, delta)) = action {
+            if corner.is_none() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            rect = adjust_signature(page, rect, delta, corner, (40. * scale, max_pt * scale));
+            if corner.is_some() {
+                self.sig_width_pt = (rect.width() / scale).clamp(40., 320.);
+            }
+            let room = page.size() - rect.size();
+            if room.x > 0.001 {
+                self.sig_x_pct = ((rect.left() - page.left()) / room.x).clamp(0., 1.);
+            }
+            if room.y > 0.001 {
+                self.sig_y_pct = ((page.bottom() - rect.bottom()) / room.y).clamp(0., 1.);
+            }
+        }
+        ui.painter().image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+            Color32::WHITE,
+        );
+        ui.painter()
+            .rect_stroke(rect, 0., Stroke::new(1.0_f32, color), StrokeKind::Outside);
+        for dir in corners {
+            ui.painter().circle(
+                rect.center() + rect.size() * dir * 0.5,
+                4.,
+                Color32::WHITE,
+                Stroke::new(1.5_f32, color),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+
+    #[test]
+    fn signature_drag_and_resize() {
+        let ctx = egui::Context::default();
+        let tex = ctx.load_texture(
+            "test",
+            egui::ColorImage::filled([2, 1], Color32::BLACK),
+            Default::default(),
+        );
+        let mut app = RustPdfApp {
+            sig_image: Some("test.png".into()),
+            sig_preview: Some(Arc::new(OnceLock::from(Ok((tex, 0.5))))),
+            sig_width_pt: 100.,
+            sig_x_pct: 0.5,
+            sig_y_pct: 0.5,
+            ..Default::default()
+        };
+        let page = Rect::from_min_size(Pos2::new(50., 50.), Vec2::splat(300.));
+        let mut frame = |events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.signature_overlay(ui, page, 300., 300., Color32::BLUE);
+                    });
+                },
+            );
+        };
+        frame(vec![]);
+        let mut drag = |start, end| {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+            frame(vec![egui::Event::PointerMoved(end)]);
+            frame(vec![button(end, false)]);
+        };
+        drag(page.center(), Pos2::new(20., 20.));
+        drag(Pos2::new(150., 100.), Pos2::new(190., 120.));
+        assert_eq!(app.sig_width_pt, 140.);
+        assert_eq!((app.sig_x_pct, app.sig_y_pct), (0., 1.));
+    }
+
+    #[test]
+    fn signature_corners_preserve_anchor_and_bounds() {
+        let page = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.));
+        let rect = Rect::from_center_size(page.center(), Vec2::new(100., 50.));
+        for x in [-1., 1.] {
+            for y in [-1., 1.] {
+                let dir = Vec2::new(x, y);
+                let anchor = |r: Rect| r.center() - r.size() * dir * 0.5;
+                for (motion, width) in [(500., 200.), (-500., 40.)] {
+                    let resized =
+                        adjust_signature(page, rect, dir * motion, Some(dir), (40., 320.));
+                    assert_eq!(anchor(rect), anchor(resized));
+                    assert_eq!(resized.size(), Vec2::new(width, width / 2.));
+                    assert!(page.contains_rect(resized));
+                }
+            }
         }
     }
 }

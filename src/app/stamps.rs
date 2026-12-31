@@ -274,7 +274,7 @@ impl RustPdfApp {
             ui,
             IconKind::Sign,
             "Sign PDF",
-            "Stamp a signature image onto a chosen page.",
+            "Drag the signature to move it. Drag a corner to resize it.",
         );
         ui.add_space(SP_12);
         self.studio_split(
@@ -306,7 +306,7 @@ impl RustPdfApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui_kit::ghost_button(ui, "Clear", false, true).clicked() {
                                     this.sig_image = None;
-                                    this.sig_aspect = None;
+                                    this.sig_preview = None;
                                 }
                                 if ui_kit::secondary_button(ui, "Change", true).clicked() {
                                     this.pick_sign_image_async();
