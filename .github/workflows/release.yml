@@ -104,7 +104,7 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Test native PDF rendering and desktop tools
-        run: CG_PDF_VERBOSE=1 cargo test --locked
+        run: cargo test --locked
       - name: Build and verify universal Mac disk image
         run: bash installer/build-macos.sh
       - uses: actions/upload-artifact@v4

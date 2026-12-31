@@ -103,13 +103,10 @@ mod visual {
         let mut doc = Document::load(&path).unwrap();
         let stream = doc.add_object(Stream::new(
             dictionary! {},
-            b"q
-1 0 0 rg 0 80 120 80 re f
+            b"1 0 0 rg 0 80 120 80 re f
 0 1 0 rg 120 80 120 80 re f
 0 0 1 rg 0 0 120 80 re f
-1 1 0 rg 120 0 120 80 re f
-Q
-"
+1 1 0 rg 120 0 120 80 re f"
                 .to_vec(),
         ));
         let id = doc.get_pages()[&1];

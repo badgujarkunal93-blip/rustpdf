@@ -1,0 +1,41 @@
+name: Quartz probe
+on: [push]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo 'JVBERi0xLjUKJbutwN4KMSAwIG9iago8PC9UeXBlL0ZvbnQvU3VidHlwZS9UeXBlMS9CYXNlRm9udC9IZWx2ZXRpY2E+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbNCAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9MZW5ndGggMzk+PnN0cmVhbQpCVCAvRjEgMTQgVGYgNDAgNDAgVGQgKHVudXNlZC1QMSkgVGogRVQKZW5kc3RyZWFtIAplbmRvYmoKNCAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAuMCAwLjAgMjQwLjAgMTYwLjBdL1Jlc291cmNlczw8L0ZvbnQ8PC9GMSAxIDAgUj4+Pj4vQ29udGVudHMgNyAwIFI+PgplbmRvYmoKNSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKNyAwIG9iago8PC9MZW5ndGggMTEwPj5zdHJlYW0KcQoxIDAgMCByZyAwIDgwIDEyMCA4MCByZSBmCjAgMSAwIHJnIDEyMCA4MCAxMjAgODAgcmUgZgowIDAgMSByZyAwIDAgMTIwIDgwIHJlIGYKMSAxIDAgcmcgMTIwIDAgMTIwIDgwIHJlIGYKUQoKZW5kc3RyZWFtIAplbmRvYmoKOCAwIG9iago8PC9Sb290IDUgMCBSL1R5cGUvWFJlZi9TaXplIDkvV1sxIDQgMl0vSW5kZXhbMSA1IDcgMl0vTGVuZ3RoIDQ5Pj5zdHJlYW0KAQAAAA8AAAEAAABOAAABAAAAgQAAAQAAANgAAAEAAAFQAAABAAABfQAAAQAAAhwAAAplbmRzdHJlYW0gCmVuZG9iagoKc3RhcnR4cmVmCjU0MAolJUVPRg==' | base64 -D > sample.pdf
+          cat > probe.c <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          #include "src/pdf_preview/quartz.c"
+          int main(int argc,char **argv){
+            CGPDFDocumentRef doc=rustpdf_open((UInt8*)argv[1],strlen(argv[1]));
+            CGPDFPageRef page=CGPDFDocumentGetPage(doc,1);
+            CGPDFStreamRef stream;
+            if(CGPDFDictionaryGetStream(CGPDFPageGetDictionary(page),"Contents",&stream)){
+              CFDataRef d=CGPDFStreamCopyData(stream,NULL);
+              printf("content: %.*s\n",(int)CFDataGetLength(d),CFDataGetBytePtr(d));
+            }else puts("missing stream");
+            CGAffineTransform m=CGPDFPageGetDrawingTransform(page,kCGPDFCropBox,CGRectMake(0,0,360,240),0,true);
+            printf("matrix %f %f %f %f %f %f\n",m.a,m.b,m.c,m.d,m.tx,m.ty);
+            unsigned char p[360*240*4];
+            memset(p,255,sizeof(p));
+            rustpdf_draw(doc,1,360,240,p);
+            for(int y=0;y<240;y+=30){
+              for(int x=0;x<360;x+=45){
+                unsigned char *q=p+4*(y*360+x);
+                printf("%02x%02x%02x ",q[0],q[1],q[2]);
+              }
+              puts("");
+            }
+          }
+          EOF
+          clang probe.c -framework CoreGraphics -framework CoreFoundation -o probe
+          CG_PDF_VERBOSE=1 ./probe "$PWD/sample.pdf"
+          LC_ALL=C sed 's/Contents 7/Contents 3/' sample.pdf > text.pdf || true
+          CG_PDF_VERBOSE=1 ./probe "$PWD/text.pdf"
