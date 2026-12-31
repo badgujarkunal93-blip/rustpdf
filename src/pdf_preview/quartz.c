@@ -28,7 +28,15 @@ int rustpdf_draw(CGPDFDocumentRef doc, size_t number, size_t w, size_t h, UInt8 
         kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(rgb);
     if (!ctx) return 0;
-    CGRect bounds = CGRectMake(0, 0, w, h);
+    // Quartz centers smaller PDFs without upscaling. Scale the bitmap CTM
+    // explicitly and let Quartz handle crop offsets and intrinsic rotation.
+    double width, height;
+    if (!rustpdf_size(doc, number, &width, &height) || width <= 0 || height <= 0) {
+        CGContextRelease(ctx);
+        return 0;
+    }
+    CGContextScaleCTM(ctx, w / width, h / height);
+    CGRect bounds = CGRectMake(0, 0, width, height);
     CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(page, kCGPDFCropBox, bounds, 0, true));
     CGContextDrawPDFPage(ctx, page);
     CGContextRelease(ctx);
