@@ -27,6 +27,24 @@
 - **Windows** — The installer adds Start Menu shortcuts and offers PDF integration. Choose the standalone executable to skip installation. The desktop binaries are unsigned, so Windows may show a publisher warning.
 - **Android** — Open the signed APK and confirm installation. The same package works on ARM and x86 devices.
 
+### macOS preview
+
+One universal DMG targets Apple Silicon and Intel Macs running macOS 11 or later.
+Download the `macos-universal` artifact from a successful CI & Release run, extract it,
+open the DMG and drag RustPDF to Applications. The preview has only an ad hoc
+signature and is not notarized. If macOS blocks first launch, verify the source
+before using **System Settings → Privacy & Security → Open Anyway**.
+
+To build locally with Xcode Command Line Tools and Rust installed via rustup, run
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bash installer/build-macos.sh
+```
+
+The output is `dist/RustPDF-macOS-universal.dmg`. Previews and image export use
+Core Graphics. Press Command+O to open a PDF.
+
 ### Linux setup
 
 Run the following command, extract the archive and launch `./rustpdf` from the extracted folder.

@@ -238,7 +238,7 @@ pub fn render_pdf_preview(
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn render_pdf_preview(
     _path: &Path,
     _target_width_px: u32,
@@ -355,7 +355,7 @@ pub fn render_single_pdf_page(
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn render_single_pdf_page(
     _path: &Path,
     _page_index: usize,
@@ -499,10 +499,10 @@ impl PdfSession {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub struct PdfSession;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl PdfSession {
     pub fn open(_path: &Path) -> Result<Self> {
         anyhow::bail!("Native PDF viewing is only available on Windows.")
@@ -517,12 +517,17 @@ impl PdfSession {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod quartz;
+#[cfg(target_os = "macos")]
+pub use quartz::{render_at_dpi, render_pdf_preview, render_single_pdf_page, PdfSession};
+
 #[cfg(target_os = "linux")]
 mod poppler;
 #[cfg(target_os = "linux")]
 pub use poppler::{render_at_dpi, render_pdf_preview, render_single_pdf_page, PdfSession};
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use lopdf::{dictionary, Document, Object, Stream};

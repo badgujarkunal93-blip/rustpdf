@@ -700,7 +700,7 @@ impl ViewerState {
             let f11 = i.key_pressed(egui::Key::F11);
             let home = i.key_pressed(egui::Key::Home);
             let end = i.key_pressed(egui::Key::End);
-            let plain = !i.modifiers.ctrl && !i.modifiers.alt;
+            let plain = !i.modifiers.command && !i.modifiers.alt;
             let mut zoom_in = false;
             let mut zoom_out = false;
             let mut fit_width = false;
@@ -1752,7 +1752,7 @@ mod tests {
         assert!((state.custom_zoom - 0.5 * ZOOM_STEP).abs() < 0.001);
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn write_test_pdf(name: &str, page_count: usize) -> PathBuf {
         use lopdf::{dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.5");
@@ -1799,7 +1799,7 @@ mod tests {
         path
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn worker_opens_document_and_renders_page_into_cache() {
         use std::time::{Duration, Instant};

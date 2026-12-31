@@ -3362,6 +3362,7 @@ name = "rustpdf"
 version = "0.3.6"
 dependencies = [
  "anyhow",
+ "cc",
  "eframe",
  "egui",
  "getrandom 0.4.4",

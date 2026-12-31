@@ -2093,7 +2093,13 @@ impl RustPdfApp {
                                 } else {
                                     p.parent().unwrap_or(p.as_path())
                                 };
-                                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+                                let _ = std::process::Command::new(if cfg!(target_os = "macos") {
+                                    "/usr/bin/open"
+                                } else {
+                                    "xdg-open"
+                                })
+                                .arg(dir)
+                                .spawn();
                             }
                         }
                         if !p.is_dir()
@@ -2107,7 +2113,13 @@ impl RustPdfApp {
                             }
                             #[cfg(not(windows))]
                             {
-                                let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+                                let _ = std::process::Command::new(if cfg!(target_os = "macos") {
+                                    "/usr/bin/open"
+                                } else {
+                                    "xdg-open"
+                                })
+                                .arg(p)
+                                .spawn();
                             }
                         }
                     }
@@ -2191,7 +2203,11 @@ impl RustPdfApp {
                 .on_hover_text("Back to all PDF tools")
                 .clicked();
             open = ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Folder), "Open", false, true)
-                .on_hover_text("Open another PDF (Ctrl+O)")
+                .on_hover_text(if cfg!(target_os = "macos") {
+                    "Open another PDF (Cmd+O)"
+                } else {
+                    "Open another PDF (Ctrl+O)"
+                })
                 .clicked();
             ui.separator();
         });

@@ -114,17 +114,19 @@ impl eframe::App for RustPdfApp {
             let (ctrl_k, ctrl_o, ctrl_s, alt_space, esc, qmark, alt_left, alt_right) =
                 ctx.input(|i| {
                     (
-                        i.modifiers.ctrl && i.key_pressed(egui::Key::K),
-                        i.modifiers.ctrl && i.key_pressed(egui::Key::O),
-                        i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::S),
-                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::Space),
+                        i.modifiers.command && i.key_pressed(egui::Key::K),
+                        i.modifiers.command && i.key_pressed(egui::Key::O),
+                        i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::S),
+                        i.modifiers.alt && !i.modifiers.command && i.key_pressed(egui::Key::Space),
                         i.key_pressed(egui::Key::Escape),
                         i.events
                             .iter()
                             .any(|e| matches!(e, egui::Event::Text(txt) if txt == "?")),
-                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
                         i.modifiers.alt
-                            && !i.modifiers.ctrl
+                            && !i.modifiers.command
+                            && i.key_pressed(egui::Key::ArrowLeft),
+                        i.modifiers.alt
+                            && !i.modifiers.command
                             && i.key_pressed(egui::Key::ArrowRight),
                     )
                 });

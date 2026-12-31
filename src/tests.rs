@@ -2026,7 +2026,7 @@ fn selected_pages_export_preserves_order_rotation_and_selection() {
     assert!(!text.contains("=== Page 2 ==="));
     assert!(!text.contains("=== Page 4 ==="));
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let img_dir = dir.join("selected_imgs");
         let exported = pdf_pages_to_images_cancellable(
@@ -2061,7 +2061,7 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
     let content = std::fs::read_to_string(&txt_out).unwrap();
     assert!(content.contains("Hello Phase Two"));
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         let img_dir = dir.join("imgs");
         let n =
@@ -2079,7 +2079,7 @@ fn phase2_pdf_to_text_and_pdf_to_images() {
             };
             let first = read(1);
             assert!(first.width() > 0 && first.height() > first.width());
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             assert_eq!(first.dimensions(), (816, 1056));
             assert!(first.pixels().any(|p| p[0] < 100));
             assert!(first != read(3), "different pages rendered identically");

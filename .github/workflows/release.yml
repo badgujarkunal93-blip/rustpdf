@@ -93,6 +93,26 @@ jobs:
             adb shell am instrument -w dev.rustpdf.debug.test/androidx.test.runner.AndroidJUnitRunner | tee results.txt
             grep -Eq '^OK [(][1-9][0-9]* tests?[)]' results.txt
 
+  macos:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/rollout/windows-android-')
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Test native PDF rendering and desktop tools
+        run: cargo test --locked
+      - name: Build and verify universal Mac disk image
+        run: bash installer/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dist/RustPDF-macOS-universal.dmg
+          if-no-files-found: error
+
   linux:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/rollout/windows-android-')
     runs-on: ubuntu-24.04
@@ -210,7 +230,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux, dependencies, android-device]
+    needs: [windows, linux, macos, dependencies, android-device]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -221,13 +241,17 @@ jobs:
           path: dist
           pattern: "*-x64"
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          name: macos-universal
       - name: Verify packages and create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: dist
         run: |
           version="${GITHUB_REF_NAME#v}"
-          files=("RustPDF-$version-Setup-x64.exe" "RustPDF-$version-Standalone-x64.exe" RustPDF-windows-x64-portable.zip RustPDF-linux-x64.tar.gz)
+          files=("RustPDF-$version-Setup-x64.exe" "RustPDF-$version-Standalone-x64.exe" RustPDF-windows-x64-portable.zip RustPDF-linux-x64.tar.gz RustPDF-macOS-universal.dmg)
           for file in "${files[@]}"; do test -s "$file"; done
           unzip -t RustPDF-windows-x64-portable.zip
           tar -tzf RustPDF-linux-x64.tar.gz
