@@ -124,7 +124,9 @@ impl RustPdfApp {
                                     (0, true) => "Inspecting…".to_string(),
                                     (0, false) => size_txt,
                                     (n, true) => ui_kit::page_count_label(n),
-                                    (n, false) => format!("{} · {}", ui_kit::page_count_label(n), size_txt),
+                                    (n, false) => {
+                                        format!("{} · {}", ui_kit::page_count_label(n), size_txt)
+                                    }
                                 };
                                 let rng_err = {
                                     let r = self.merge_ranges[i].trim();

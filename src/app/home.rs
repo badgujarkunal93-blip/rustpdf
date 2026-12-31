@@ -145,8 +145,7 @@ impl RustPdfApp {
             ui_kit::elevated_card(ui, SP_12 as i8, |ui| {
                 ui.set_width((avail_w - SP_24 - 2.0).max(200.0));
                 ui.horizontal(|ui| {
-                    let (ir, _) =
-                        ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
                     ui_kit::pdf_badge(ui.painter(), ir.center());
                     ui.add_space(SP_4);
                     ui.vertical(|ui| {

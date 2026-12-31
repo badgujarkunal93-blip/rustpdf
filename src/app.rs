@@ -1848,13 +1848,27 @@ impl RustPdfApp {
             let height = ui.available_height();
             // Short option panels have room for the file controls. Give the
             // preview that extra height while keeping long forms unobstructed.
-            let file_in_rail = self.single_pdf.is_some() && matches!(self.active_tool,
-                Tool::ExtractImages | Tool::PdfToText | Tool::PdfToImages |
-                Tool::Flatten | Tool::RemoveMetadata | Tool::Repair | Tool::WebOptimize |
-                Tool::ExtractPages | Tool::RemovePages | Tool::Unlock | Tool::PageSize |
-                Tool::PagesPerSheet | Tool::SortPages | Tool::Compare | Tool::Overlay |
-                Tool::Crop | Tool::Sign
-            );
+            let file_in_rail = self.single_pdf.is_some()
+                && matches!(
+                    self.active_tool,
+                    Tool::ExtractImages
+                        | Tool::PdfToText
+                        | Tool::PdfToImages
+                        | Tool::Flatten
+                        | Tool::RemoveMetadata
+                        | Tool::Repair
+                        | Tool::WebOptimize
+                        | Tool::ExtractPages
+                        | Tool::RemovePages
+                        | Tool::Unlock
+                        | Tool::PageSize
+                        | Tool::PagesPerSheet
+                        | Tool::SortPages
+                        | Tool::Compare
+                        | Tool::Overlay
+                        | Tool::Crop
+                        | Tool::Sign
+                );
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {

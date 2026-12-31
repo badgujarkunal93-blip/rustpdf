@@ -15,7 +15,7 @@
 
 | Platform | Get RustPDF | Other options |
 | :--- | :--- | :--- |
-| Windows x64 | [**Install v0.3.5**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-0.3.5-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/RustPDF-0.3.5-Standalone-x64.exe) |
+| Windows x64 | [**Install v0.3.6**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-0.3.6-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-0.3.6-Standalone-x64.exe) |
 | Android 8+ | [**Universal APK v0.6.1**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/RustPDF-0.6.1-universal.apk) | [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.1/android/README.md) |
 | Ubuntu 24.04 x64 | [**Linux archive v0.2.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | [Setup instructions](#linux-setup) |
 
@@ -35,7 +35,7 @@ Run the following command, extract the archive and launch `./rustpdf` from the e
 sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
 ```
 
-Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.5/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
+Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
 
 </details>
 
@@ -104,7 +104,7 @@ On desktop, press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search tools. Star a tool to
 
 ### Security & sign
 
-- **Sign PDF** — Place a signature image on a page.
+- **Sign PDF** — Drag a signature image on the preview and resize it with the corner handles.
 - **Protect PDF** — Encrypt with AES-256 and configure print, copy, and edit permissions.
 - **Unlock PDF** — Decrypt password-protected PDFs when you provide the password.
 - **Redact PDF** — Mark content on the preview for removal.

@@ -597,9 +597,13 @@ impl eframe::App for RustPdfApp {
             });
 
         #[cfg(windows)]
-        if self.android_download.open && !is_busy && !is_hovering_files
-            && self.password_prompt_path.is_none() && self.pending_overwrite.is_none()
-            && self.pending_clear_queue.is_none() && !self.show_shortcuts
+        if self.android_download.open
+            && !is_busy
+            && !is_hovering_files
+            && self.password_prompt_path.is_none()
+            && self.pending_overwrite.is_none()
+            && self.pending_clear_queue.is_none()
+            && !self.show_shortcuts
         {
             self.android_download.show(ctx);
             if !self.android_download.open && !self.config.android_prompt_seen {
