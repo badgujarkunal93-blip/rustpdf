@@ -93,6 +93,16 @@ fn is_password_protected_error(err: &windows::core::Error, path: &Path) -> bool 
         .unwrap_or(false)
 }
 
+/// Turn the `\\?\` path returned by `canonicalize` back into a normal Windows path.
+/// Network paths come back as `\\?\UNC\server\share` and need their leading `\\` again.
+#[cfg(windows)]
+fn strip_extended_prefix(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    }
+}
+
 /// Render up to `max_pages` of a PDF file to RGBA images using Windows' built-in
 /// `Windows.Data.Pdf.PdfDocument` renderer (zero external DLLs, 100% offline),
 /// returning both the rendered pages and the document's actual `total_pages`.
@@ -112,7 +122,7 @@ pub fn render_pdf_preview(
     let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     // Windows StorageFile dislikes extended-length \\?\ prefixes
     let path_str = abs_path.to_string_lossy();
-    let clean_path = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+    let clean_path = strip_extended_prefix(&path_str);
 
     let hpath = HSTRING::from(clean_path);
     let file = StorageFile::GetFileFromPathAsync(&hpath)
@@ -278,7 +288,7 @@ pub fn render_single_pdf_page(
 
     let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let path_str = abs_path.to_string_lossy();
-    let clean_path = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+    let clean_path = strip_extended_prefix(&path_str);
 
     let hpath = HSTRING::from(clean_path);
     let file = StorageFile::GetFileFromPathAsync(&hpath)
@@ -381,7 +391,7 @@ impl PdfSession {
 
         let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let path_str = abs_path.to_string_lossy();
-        let clean_path = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+        let clean_path = strip_extended_prefix(&path_str);
 
         let hpath = HSTRING::from(clean_path);
         let file = StorageFile::GetFileFromPathAsync(&hpath)
@@ -653,6 +663,16 @@ mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn strips_extended_prefix_from_local_and_network_paths() {
+        assert_eq!(strip_extended_prefix(r"\\?\C:\docs\a.pdf"), r"C:\docs\a.pdf");
+        assert_eq!(
+            strip_extended_prefix(r"\\?\UNC\server\share\a.pdf"),
+            r"\\server\share\a.pdf"
+        );
+        assert_eq!(strip_extended_prefix(r"\\server\share\a.pdf"), r"\\server\share\a.pdf");
     }
 
     #[test]
