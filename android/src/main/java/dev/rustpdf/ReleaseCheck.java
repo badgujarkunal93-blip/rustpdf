@@ -42,8 +42,12 @@ final class ReleaseCheck {
     }
 
     static Update latest(String installed) throws IOException,JSONException {
-        HttpURLConnection connection=(HttpURLConnection)new URL(
-                "https://api.github.com/repos/"+REPO+"/releases?per_page=30").openConnection();
+        String json=fetch("https://api.github.com/repos/"+REPO+"/releases?per_page=100",2097152);
+        return find(new JSONArray(json),installed);
+    }
+
+    static String fetch(String endpoint,int maxBytes) throws IOException {
+        HttpURLConnection connection=(HttpURLConnection)new URL(endpoint).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(4500);
@@ -54,10 +58,10 @@ final class ReleaseCheck {
                 ByteArrayOutputStream data=new ByteArrayOutputStream()) {
                 byte[] buffer=new byte[8192];
                 for(int n;(n=input.read(buffer))!=-1;) {
-                    if(data.size()+n>2097152)throw new IOException();
+                    if(data.size()+n>maxBytes)throw new IOException();
                     data.write(buffer,0,n);
                 }
-                return find(new JSONArray(data.toString("UTF-8")),installed);
+                return data.toString("UTF-8");
             }
         } finally {connection.disconnect();}
     }

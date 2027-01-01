@@ -296,7 +296,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (splash!=null) splash.start(root,()->splash=null);
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        root.post(pollNews);
+    }
+
     @Override protected void onStop() {
+        root.removeCallbacks(pollNews);
         finishRemoval(false);
         saveReading();
         cancelQuickPulse();
@@ -305,6 +311,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void layout(String title) {
+        announcementSlot=null;
         cancelQuickPulse();
         if (!switchingMode && splash!=null) splash.cancel();
         exitReading();
@@ -373,6 +380,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int y=savedScroll;
         ScrollView target=scroll;
         target.post(()->target.scrollTo(0,y));
+        root.post(pollNews);
         if(available!=null)root.post(this::offerRelease);
         else if(tab==0 && StarReminder.due(preferences))root.post(this::offerStar);
     }
@@ -418,6 +426,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         hero.addView(art,new LinearLayout.LayoutParams(0,dp(128),1));
         tap(hero,()->directRead(null));
         body.addView(hero);
+        announcementSlot=column();
+        body.addView(announcementSlot);
+        showAnnouncement();
         LinearLayout heading=row();
         fill(heading,text("Quick tools",19,INK,true));
         TextView all=text("View all",14,ACCENT,true);
@@ -461,6 +472,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         body.addView(text("More actions",19,INK,true));
         space(body,10);
         for (Tool t:new Tool[]{Tool.ORGANIZE,Tool.RENDER,Tool.NUMBERS,Tool.WATERMARK}) entry(body,t,false);
+        menuRow(body,R.drawable.ic_settings,"Updates and announcements",this::newsSettings);
         menuRow(body,R.drawable.ic_settings,"Default PDF viewer",this::defaultViewer);
         menuRow(body,R.drawable.ic_star,"Star RustPDF on GitHub",this::openRepository);
     }
@@ -1466,6 +1478,106 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return bar;
     }
 
+    private static final long NEWS_INTERVAL=TimeUnit.MINUTES.toMillis(30);
+    private static final String UPDATES="check_updates", NEWS="check_announcements";
+    private LinearLayout announcementSlot;
+    private Announcement announcement;
+    private long nextNewsCheck;
+    private boolean fetchingNews;
+    private final Runnable pollNews=this::pollNews;
+
+    private void pollNews() {
+        root.removeCallbacks(pollNews);
+        if(isFinishing() || isDestroyed() || announcementSlot==null ||
+                !preferences.getBoolean("tour_done",false) ||
+                !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))return;
+        checkRelease();
+        long now=SystemClock.elapsedRealtime();
+        if(!preferences.getBoolean(NEWS,true)) {
+            if(preferences.getBoolean(UPDATES,true))root.postDelayed(pollNews,NEWS_INTERVAL);
+            return;
+        }
+        if(now<nextNewsCheck) {
+            root.postDelayed(pollNews,nextNewsCheck-now);
+            return;
+        }
+        nextNewsCheck=now+NEWS_INTERVAL;
+        root.postDelayed(pollNews,NEWS_INTERVAL);
+        if(fetchingNews)return;
+        fetchingNews=true;
+        new Thread(()->{
+            Announcement incoming;
+            try { incoming=Announcement.latest(); }
+            catch(Exception offline) { incoming=null; }
+            Announcement result=incoming;
+            runOnUiThread(()->{
+                fetchingNews=false;
+                if(isFinishing() || isDestroyed() || !preferences.getBoolean(NEWS,true))return;
+                setAnnouncement(result);
+            });
+        },"Announcement check").start();
+    }
+
+    private void newsSettings() {
+        boolean[] choices={preferences.getBoolean(UPDATES,true),preferences.getBoolean(NEWS,true)};
+        new AlertDialog.Builder(this).setTitle("Updates and announcements")
+                .setMultiChoiceItems(new String[]{"Check GitHub for APK updates","Show announcements from GitHub"},
+                        choices,(dialog,index,checked)->choices[index]=checked)
+                .setPositiveButton("Save",(dialog,which)->{
+                    preferences.edit().putBoolean(UPDATES,choices[0]).putBoolean(NEWS,choices[1]).apply();
+                    if(!choices[0])available=null;
+                    if(!choices[1]) {
+                        nextNewsCheck=0;
+                        setAnnouncement(null);
+                    }
+                    pollNews();
+                }).setNegativeButton("Cancel",null).show();
+    }
+
+    private void dismissAnnouncement(Announcement a) {
+        preferences.edit().putString("seen_announcement",a.id()).apply();
+        if("star".equals(a.kind()))StarReminder.dismiss(this);
+        setAnnouncement(null);
+    }
+
+    void setAnnouncement(Announcement current) {
+        announcement=current;
+        showAnnouncement();
+    }
+
+    private void showAnnouncement() {
+        if(announcementSlot==null)return;
+        announcementSlot.removeAllViews();
+        Announcement a=announcement;
+        if(a==null || a.id().equals(preferences.getString("seen_announcement",""))
+                || !preferences.getBoolean(NEWS,true))return;
+        boolean star="star".equals(a.kind());
+        if(star && preferences.getBoolean("support_seen",false))return;
+        gap(announcementSlot);
+        LinearLayout card=column(), heading=row();
+        card.setBackground(shape(CARD,18,LINE));
+        card.setPadding(dp(16),dp(4),dp(8),dp(14));
+        heading.addView(icon(star?R.drawable.ic_star:R.drawable.ic_file_text,ACCENT,20),dp(20),dp(20));
+        space(heading,9);
+        fill(heading,text(a.title(),16,INK,true));
+        heading.addView(control(R.drawable.ic_x,"Dismiss announcement",()->dismissAnnouncement(a)));
+        card.addView(heading);
+        TextView message=text(a.text(),14,MUTED,false);
+        message.setPadding(0,0,dp(8),0);
+        card.addView(message);
+        if(!a.url().isEmpty()) {
+            gap(card);
+            String label=star?"Open GitHub":"Open "+Uri.parse(a.url()).getHost();
+            card.addView(button(label,false,()->{
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(a.url())).addCategory(Intent.CATEGORY_BROWSABLE));
+                    dismissAnnouncement(a);
+                } catch(ActivityNotFoundException e) { error("A browser is needed to open the link."); }
+            }));
+        }
+        announcementSlot.addView(card);
+    }
+
     private boolean checkingRelease;
     private ReleaseCheck.Update available;
 
@@ -1484,7 +1596,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void offerStar() {
-        if(!StarReminder.due(preferences) || isFinishing() || isDestroyed() || !hasWindowFocus()
+        if(!preferences.getBoolean(NEWS,true) || (announcementSlot!=null && announcementSlot.getChildCount()>0)
+                || !StarReminder.due(preferences) || isFinishing() || isDestroyed() || !hasWindowFocus()
                 || tool!=null || tab!=0 || running || sheet!=null || available!=null)return;
         StarReminder.dismiss(this);
         LinearLayout content=introCard();
@@ -1515,7 +1628,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void checkRelease() {
         long elapsed=System.currentTimeMillis()-preferences.getLong("release_checked",0);
-        if(checkingRelease || (elapsed>=0 && elapsed<TimeUnit.DAYS.toMillis(1)))return;
+        if(!preferences.getBoolean(UPDATES,true) || available!=null || checkingRelease || (elapsed>=0 && elapsed<TimeUnit.DAYS.toMillis(1)))return;
         checkingRelease=true;
         new Thread(()->{
             try {
@@ -1523,6 +1636,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 ReleaseCheck.Update found=ReleaseCheck.latest(version);
                 runOnUiThread(()->{
                     checkingRelease=false;
+                    if(isFinishing() || isDestroyed() || !preferences.getBoolean(UPDATES,true))return;
                     if(found==null || found.version().equals(preferences.getString("skip_release",""))) {
                         releaseChecked();
                         return;
@@ -1578,13 +1692,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void welcome() {
         if(isFinishing() || isDestroyed() || tool!=null || sheet!=null)return;
         if(!preferences.getBoolean("tour_done",false)) tour(0);
-        else {checkRelease();suggestDefault();}
+        else {pollNews();suggestDefault();}
     }
 
     private void finishTour() {
         preferences.edit().putBoolean("tour_done",true).apply();
         sheet.dismiss();
-        checkRelease();
+        pollNews();
         suggestDefault();
     }
 

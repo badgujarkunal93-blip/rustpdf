@@ -20,6 +20,10 @@ Use **Home → Default PDF viewer** or **Reader → ⋯ → Set default PDF view
 
 <img src="screenshots/reader.png" width="220" alt="Reader"> <img src="screenshots/pages.png" width="220" alt="Page grid"> <img src="screenshots/actions.png" width="220" alt="Reader actions">
 
+## Updates and announcements
+
+Use **Home → Updates and announcements** to disable either check. Home checks GitHub for public announcements every 30 minutes while open and for stable Android releases daily. Dismiss announcements with ×. Links open only when tapped. Neither check sends PDF content, filenames or device identifiers.
+
 ## Optional GitHub reminder
 
 After three successful PDF opens or saves, RustPDF can ask once on Home whether you want to support the project. Choose **No thanks** or dismiss the prompt to stop it. **Open GitHub** takes you to the repository, where you decide whether to tap Star. You can also use **Home → Star RustPDF on GitHub**.
@@ -30,7 +34,7 @@ After three successful PDF opens or saves, RustPDF can ask once on Home whether 
 
 Choose a tool or search by name. Star tools to save them in Favorites. Theme and favorites are stored locally. Short transitions respect the Android animator setting. The reader illustration and adaptive icon are native graphics. [Lucide icons](https://lucide.dev/license) are bundled as vector drawables with their license.
 
-Use the system file picker. For offline work, select local storage. Internet access is used for GitHub release checks. PDF processing stays on-device. No broad storage permission is requested. A selected cloud provider can use its own network connection. Save edits as a new copy. Check the result before discarding originals. Editing a signed PDF can invalidate its signature.
+Use the system file picker. For offline work, select local storage. Internet access is used for GitHub releases and announcements. PDF processing stays on-device. No broad storage permission is requested. A selected cloud provider can use its own network connection. Save edits as a new copy. Check the result before discarding originals. Editing a signed PDF can invalidate its signature.
 
 - Hold a page in Organize to drag it. Tap to rotate, move or remove. Apply order updates the editable page list. For example, 3:90,1 keeps page 3 turned clockwise and then page 1. Omitted pages are dropped. Merge and Images to PDF accept multiple files with drag ordering and move-up controls.
 - Split, Extract PDF images and PDF to images create ZIP files. Split by pages per part, approximate size or bookmarks. For a single range use Extract PDF pages. Image export caps each page at 4 megapixels and 4096 pixels per edge. PDF to text needs a text layer.
@@ -77,4 +81,4 @@ Run `./gradlew.bat connectedDebugAndroidTest` from this directory on Windows wit
 
 ## Android updates
 
-Increment versionCode and versionName, then run ./release.ps1 using the same signing key. Publish a stable GitHub release tagged android-v0.6.1 for version 0.6.1 with RustPDF-0.6.1-universal.apk attached. Substitute the new version in both names. Standard v0.6.1 tags also work. Starting with 0.5.4 the launcher checks the 30 most recent releases daily. Users confirm installation in Android.
+Increment versionCode and versionName, then run ./release.ps1 using the same signing key. Publish a stable GitHub release tagged android-v0.6.1 for version 0.6.1 with RustPDF-0.6.1-universal.apk attached. Substitute the new version in both names. Standard v0.6.1 tags also work. Starting with 0.5.4 the launcher checks recent releases daily. Users confirm installation in Android.
