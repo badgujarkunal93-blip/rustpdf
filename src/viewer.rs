@@ -1,3 +1,14 @@
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod editor;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) enum ViewerAction {
+    Navigate(crate::app::Tool),
+    Open,
+    Select(u64),
+    Close(u64),
+    Help,
+    Theme,
+}
 use crate::icons::{self, UiIcon};
 use crate::pdf_engine::Bookmark;
 use crate::pdf_preview::{PdfSession, RenderedPage};
@@ -23,8 +34,8 @@ const THUMB_ROW_H: f32 = 160.0;
 const THUMB_DISPLAY_W: f32 = 112.0;
 const THUMB_DISPLAY_H: f32 = 112.0;
 const PAGE_LABEL_H: f32 = 20.0;
-const PAGE_GAP: f32 = 20.0;
-const PAGE_PAD: f32 = 4.0;
+const PAGE_GAP: f32 = 26.0;
+const PAGE_PAD: f32 = 16.0;
 const MIN_ZOOM: f32 = 0.10;
 const MAX_ZOOM: f32 = 4.0;
 const ZOOM_STEP: f32 = 1.2;
@@ -44,6 +55,7 @@ enum ZoomMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PageKey {
+    revision: u64,
     generation: u64,
     page: usize,
     width_px: u32,
@@ -52,19 +64,40 @@ struct PageKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ThumbKey {
+    revision: u64,
     generation: u64,
     page: usize,
     rotation: u16,
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+type Patch = Option<std::sync::Arc<crate::pdf_engine::editor::Index>>;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+type Patch = ();
+
+fn render_source(
+    session: &PdfSession,
+    page: usize,
+    width: u32,
+    _patch: Patch,
+) -> anyhow::Result<RenderedPage> {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if let Some(idx) = _patch {
+        return crate::pdf_preview::render_edited_page(&idx.preview()?, width);
+    }
+    session.render_page(page, width)
+}
+
 enum WorkerJob {
     Page {
+        patch: Patch,
         key: PageKey,
         page: usize,
         width_px: u32,
         rotation: u16,
     },
     Thumb {
+        patch: Patch,
         key: ThumbKey,
         page: usize,
         width_px: u32,
@@ -73,6 +106,11 @@ enum WorkerJob {
 }
 
 enum WorkerEvent {
+    #[cfg(windows)]
+    Sizes {
+        start: usize,
+        sizes: Vec<(f32, f32)>,
+    },
     Opened {
         generation: u64,
         page_sizes: Vec<(f32, f32)>,
@@ -94,6 +132,9 @@ enum WorkerEvent {
 }
 
 pub struct ViewerState {
+    pub(crate) tabs: Vec<(u64, PathBuf, bool)>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    editor: editor::Editor,
     generation: u64,
     path: Option<PathBuf>,
     file_size: u64,
@@ -105,6 +146,7 @@ pub struct ViewerState {
     zoom_mode: ZoomMode,
     custom_zoom: f32,
     last_scale: f32,
+    sharpen_after: f64,
     rotation: u16,
     current_page: usize,
     page_input: String,
@@ -134,6 +176,9 @@ impl Default for ViewerState {
     fn default() -> Self {
         let (_tx, rx) = mpsc::channel();
         Self {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            editor: Default::default(),
+            tabs: Default::default(),
             generation: 0,
             path: None,
             file_size: 0,
@@ -145,6 +190,7 @@ impl Default for ViewerState {
             zoom_mode: ZoomMode::FitWidth,
             custom_zoom: 1.0,
             last_scale: 1.0,
+            sharpen_after: 0.,
             rotation: 0,
             current_page: 0,
             page_input: "1".to_string(),
@@ -171,11 +217,19 @@ impl Default for ViewerState {
 
 fn viewer_worker(
     generation: u64,
+    _sizes: Option<Vec<(f32, f32)>>,
     path: PathBuf,
     job_rx: Receiver<WorkerJob>,
     event_tx: Sender<WorkerEvent>,
 ) {
-    let session = match PdfSession::open(&path) {
+    #[cfg(target_os = "linux")]
+    let opened = match _sizes {
+        Some(sizes) => Ok(PdfSession::from_sizes(path, sizes)),
+        None => PdfSession::open(&path),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let opened = PdfSession::open(&path);
+    let session = match opened {
         Ok(session) => session,
         Err(err) => {
             let _ = event_tx.send(WorkerEvent::OpenFailed {
@@ -185,7 +239,18 @@ fn viewer_worker(
             return;
         }
     };
-    let page_sizes = match session.page_sizes() {
+    // Send the first viewport immediately. Fill in later dimensions between render requests.
+    #[cfg(windows)]
+    let initial = session.page_count().and_then(|count| {
+        let mut sizes = session.size_range(0..count.min(4))?;
+        if let Some(first) = sizes.first().copied() {
+            sizes.resize(count, first);
+        }
+        Ok(sizes)
+    });
+    #[cfg(not(windows))]
+    let initial = session.page_sizes();
+    let page_sizes = match initial {
         Ok(sizes) => sizes,
         Err(err) => {
             let _ = event_tx.send(WorkerEvent::OpenFailed {
@@ -195,6 +260,8 @@ fn viewer_worker(
             return;
         }
     };
+    #[cfg(windows)]
+    let total = page_sizes.len();
     if page_sizes.is_empty() {
         let _ = event_tx.send(WorkerEvent::OpenFailed {
             generation,
@@ -212,16 +279,44 @@ fn viewer_worker(
         return;
     }
 
-    while let Ok(job) = job_rx.recv() {
+    #[cfg(windows)]
+    let mut start = 4usize;
+    loop {
+        #[cfg(windows)]
+        let job = if start < total {
+            match job_rx.try_recv() {
+                Ok(job) => job,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    let end = (start + 16).min(total);
+                    if let Ok(sizes) = session.size_range(start..end) {
+                        if event_tx.send(WorkerEvent::Sizes { start, sizes }).is_err() {
+                            break;
+                        }
+                    }
+                    start = end;
+                    continue;
+                }
+            }
+        } else if let Ok(job) = job_rx.recv() {
+            job
+        } else {
+            break;
+        };
+        #[cfg(not(windows))]
+        let Ok(job) = job_rx.recv() else {
+            break;
+        };
+
         match job {
             WorkerJob::Page {
+                patch,
                 key,
                 page,
                 width_px,
                 rotation,
             } => {
-                let result = session
-                    .render_page(page, width_px)
+                let result = render_source(&session, page, width_px, patch)
                     .map(|rp| rotate_page(rp, rotation))
                     .map_err(|err| format!("{err:#}"));
                 if event_tx
@@ -236,13 +331,13 @@ fn viewer_worker(
                 }
             }
             WorkerJob::Thumb {
+                patch,
                 key,
                 page,
                 width_px,
                 rotation,
             } => {
-                let result = session
-                    .render_page(page, width_px)
+                let result = render_source(&session, page, width_px, patch)
                     .map(|rp| rotate_page(rp, rotation))
                     .map_err(|err| format!("{err:#}"));
                 if event_tx
@@ -333,6 +428,32 @@ impl ViewerState {
         self.total_pages = pages;
     }
 
+    pub(crate) fn escape_editor(&mut self) -> bool {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        return self.editor.escape();
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        false
+    }
+    pub(crate) fn confirm_leave(&mut self) -> bool {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(path) = &self.path {
+            return self.editor.confirm_leave(path);
+        }
+        true
+    }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn dirty(&self) -> bool {
+        self.editor.dirty()
+    }
+
+    pub(crate) fn park(&mut self) {
+        self.tabs.clear();
+        self.cache.clear();
+        self.lru.clear();
+        self.thumbs.clear();
+        self.thumb_lru.clear();
+    }
+
     pub fn is_fullscreen(&self) -> bool {
         self.fullscreen
     }
@@ -352,6 +473,10 @@ impl ViewerState {
     }
 
     pub fn clear(&mut self) {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            self.editor = Default::default();
+        }
         if self.path.is_none() {
             return;
         }
@@ -363,7 +488,7 @@ impl ViewerState {
         self.page_sizes.clear();
         self.total_pages = 0;
         self.bookmarks.clear();
-        self.zoom_mode = ZoomMode::FitWidth;
+        self.zoom_mode = ZoomMode::FitPage;
         self.custom_zoom = 1.0;
         self.last_scale = 1.0;
         self.rotation = 0;
@@ -398,6 +523,14 @@ impl ViewerState {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        self.open_with_sizes(path, None)
+    }
+
+    pub(crate) fn open_with_sizes(&mut self, path: PathBuf, sizes: Option<Vec<(f32, f32)>>) {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            self.editor = Default::default();
+        }
         let generation = self.generation.wrapping_add(1);
         self.generation = generation;
         self.path = Some(path.clone());
@@ -407,7 +540,7 @@ impl ViewerState {
         self.page_sizes.clear();
         self.total_pages = 0;
         self.bookmarks.clear();
-        self.zoom_mode = ZoomMode::FitWidth;
+        self.zoom_mode = ZoomMode::FitPage;
         self.custom_zoom = 1.0;
         self.last_scale = 1.0;
         self.rotation = 0;
@@ -434,7 +567,7 @@ impl ViewerState {
         self.event_rx = event_rx;
         match std::thread::Builder::new()
             .name("rustpdf-viewer-render".into())
-            .spawn(move || viewer_worker(generation, path, job_rx, event_tx))
+            .spawn(move || viewer_worker(generation, sizes, path, job_rx, event_tx))
         {
             Ok(_) => {
                 self.job_tx = Some(job_tx);
@@ -458,18 +591,28 @@ impl ViewerState {
                 }
             };
             match event {
+                #[cfg(windows)]
+                WorkerEvent::Sizes { start, sizes } => {
+                    if let Some(slice) = self.page_sizes.get_mut(start..start + sizes.len()) {
+                        slice.copy_from_slice(&sizes);
+                        ctx.request_repaint();
+                    }
+                }
                 WorkerEvent::Opened {
                     generation,
                     page_sizes,
                 } if generation == self.generation => {
+                    let initial = self.loading;
                     self.loading = false;
                     self.error = None;
                     self.total_pages = page_sizes.len();
                     self.page_sizes = page_sizes;
-                    self.current_page = 0;
-                    self.page_input = "1".to_string();
-                    self.scroll_to_page = Some(0);
-                    self.suppress_detect_frames = 0;
+                    if initial {
+                        self.current_page = 0;
+                        self.page_input = "1".to_string();
+                        self.scroll_to_page = Some(0);
+                        self.suppress_detect_frames = 0;
+                    }
                     ctx.request_repaint();
                 }
                 WorkerEvent::OpenFailed { generation, error } if generation == self.generation => {
@@ -574,8 +717,19 @@ impl ViewerState {
         }
     }
 
+    fn revision(&self, _page: usize) -> u64 {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        return self.editor.revision(_page);
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        0
+    }
+    fn patch(&self, _page: usize) -> Patch {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        return self.editor.patch(_page);
+    }
     fn request_page(&mut self, page: usize, width_px: u32) {
         let key = PageKey {
+            revision: self.revision(page),
             generation: self.generation,
             page,
             width_px,
@@ -592,6 +746,7 @@ impl ViewerState {
             return;
         };
         let job = WorkerJob::Page {
+            patch: self.patch(page),
             key,
             page,
             width_px,
@@ -604,6 +759,7 @@ impl ViewerState {
 
     fn request_thumb(&mut self, page: usize) {
         let key = ThumbKey {
+            revision: self.revision(page),
             generation: self.generation,
             page,
             rotation: self.rotation,
@@ -619,6 +775,7 @@ impl ViewerState {
             return;
         };
         let job = WorkerJob::Thumb {
+            patch: self.patch(page),
             key,
             page,
             width_px: THUMB_RENDER_WIDTH,
@@ -700,7 +857,7 @@ impl ViewerState {
             let f11 = i.key_pressed(egui::Key::F11);
             let home = i.key_pressed(egui::Key::Home);
             let end = i.key_pressed(egui::Key::End);
-            let plain = !i.modifiers.ctrl && !i.modifiers.alt;
+            let plain = !i.modifiers.command && !i.modifiers.alt;
             let mut zoom_in = false;
             let mut zoom_out = false;
             let mut fit_width = false;
@@ -960,105 +1117,65 @@ impl ViewerState {
                     {
                         self.zoom_by(ZOOM_STEP);
                     }
-                    if ui_kit::ghost_button_with_icon(
+                    let icon = |ui: &mut egui::Ui, kind: UiIcon, tip: &str, on: bool| {
+                        ui_kit::icon_button(ui, 32., on, true, false, tip, |p, r, c| {
+                            icons::paint_ui_icon(p, r, kind, c)
+                        })
+                        .clicked()
+                    };
+                    if icon(
                         ui,
-                        Some(UiIcon::FitWidth),
-                        "Fit width",
+                        UiIcon::FitWidth,
+                        "Fit width (0)",
                         zoom_mode == ZoomMode::FitWidth,
-                        true,
-                    )
-                    .clicked()
-                    {
+                    ) {
                         self.zoom_mode = ZoomMode::FitWidth;
                     }
-                    if ui_kit::ghost_button_with_icon(
+                    if icon(
                         ui,
-                        Some(UiIcon::FitPage),
-                        "Fit page",
+                        UiIcon::FitPage,
+                        "Fit page (F)",
                         zoom_mode == ZoomMode::FitPage,
-                        true,
-                    )
-                    .clicked()
-                    {
+                    ) {
                         self.zoom_mode = ZoomMode::FitPage;
                     }
-
                     ui.separator();
-
-                    if ui_kit::icon_button(
-                        ui,
-                        30.0,
-                        false,
-                        true,
-                        false,
-                        "Rotate view left",
-                        |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::RotateLeft, c);
-                        },
-                    )
-                    .clicked()
-                    {
-                        self.rotate_by(-90);
+                    if icon(ui, UiIcon::RotateLeft, "Rotate view left", false) {
+                        self.rotate_by(-90)
                     }
-                    if ui_kit::icon_button(
-                        ui,
-                        30.0,
-                        false,
-                        true,
-                        false,
-                        "Rotate view right",
-                        |p, r, c| {
-                            icons::paint_ui_icon(p, r, UiIcon::RotateRight, c);
-                        },
-                    )
-                    .clicked()
-                    {
-                        self.rotate_by(90);
+                    if icon(ui, UiIcon::RotateRight, "Rotate view right", false) {
+                        self.rotate_by(90)
                     }
-
                     ui.separator();
-
-                    if ui_kit::ghost_button_with_icon(
+                    if icon(
                         ui,
-                        Some(UiIcon::Contents),
-                        "Contents",
+                        UiIcon::Contents,
+                        "Contents and thumbnails",
                         self.sidebar_open,
-                        true,
-                    )
-                    .on_hover_text("Toggle table of contents and page thumbnails")
-                    .clicked()
-                    {
+                    ) {
                         self.sidebar_open = !self.sidebar_open;
                     }
-                    let fullscreen_label = if self.fullscreen {
-                        "Exit full screen"
-                    } else {
-                        "Full screen"
-                    };
-                    if ui_kit::ghost_button_with_icon(
+                    if icon(
                         ui,
-                        Some(if self.fullscreen {
+                        if self.fullscreen {
                             UiIcon::ExitFullscreen
                         } else {
                             UiIcon::Fullscreen
-                        }),
-                        fullscreen_label,
-                        false,
-                        true,
-                    )
-                    .on_hover_text("F11: toggle full screen")
-                    .clicked()
-                    {
+                        },
+                        "Toggle full screen (F11)",
+                        self.fullscreen,
+                    ) {
                         self.toggle_fullscreen(ui.ctx());
                     }
-                    if ui.available_width() > 90.0 {
+                    ui.separator();
+                    if ui.available_size_before_wrap().x > 90.0 {
                         if let Some(name) = self.path().and_then(|p| p.file_name()) {
                             let name = name.to_string_lossy();
                             let shown = ui_kit::ellipsize_px(
                                 ui,
                                 &name,
                                 &theme::font_caption(),
-                                ui.available_width() - SP_8,
+                                ui.available_size_before_wrap().x - SP_8,
                             );
                             ui.add(egui::Label::new(theme::type_caption(shown, t)).extend())
                                 .on_hover_text(format!(
@@ -1254,7 +1371,7 @@ impl ViewerState {
                                 ui.label(theme::type_muted("No table of contents in this PDF.", t));
                             } else {
                                 egui::ScrollArea::vertical()
-                                    .id_salt(("viewer_toc_scroll", generation))
+                                    .id_salt(("viewer_toc_scroll", &self.path, generation))
                                     .max_height(list_h)
                                     .auto_shrink([false, false])
                                     .scroll_bar_visibility(
@@ -1283,7 +1400,7 @@ impl ViewerState {
                         }
                         SidebarTab::Thumbnails => {
                             egui::ScrollArea::vertical()
-                                .id_salt(("viewer_sidebar_scroll", self.generation))
+                                .id_salt(("viewer_sidebar_scroll", &self.path, self.generation))
                                 .max_height(list_h)
                                 .auto_shrink([false, false])
                                 .scroll_bar_visibility(
@@ -1350,6 +1467,7 @@ impl ViewerState {
                                             );
 
                                             let key = ThumbKey {
+                                                revision: self.revision(page),
                                                 generation,
                                                 page,
                                                 rotation,
@@ -1404,16 +1522,54 @@ impl ViewerState {
         let generation = self.generation;
         let ppp = ui.ctx().pixels_per_point().max(0.5);
         let pad = PAGE_PAD;
-        let label_h = if sizes.len() == 1 { 0.0 } else { PAGE_LABEL_H };
+        let label_h =
+            if cfg!(any(windows, target_os = "linux", target_os = "macos")) || sizes.len() == 1 {
+                0.0
+            } else {
+                PAGE_LABEL_H
+            };
         let gap = PAGE_GAP;
         let scroll_allowance = 18.0_f32;
         let content_w = (width - scroll_allowance).max(160.0);
         let available_h = (height - pad * 2.0 - label_h).max(80.0);
-        // For fit-width, use the full content width (without side padding) so pages
-        // fill the viewport edge-to-edge.
-        let fit_width_avail = content_w;
+        let fit_width_avail = (content_w - SP_32).max(128.);
+        let backdrop = if t.dark {
+            Color32::from_rgb(25, 25, 28)
+        } else {
+            Color32::from_rgb(240, 240, 242)
+        };
+        ui.painter().rect_filled(
+            Rect::from_min_size(ui.cursor().min, Vec2::new(width, height)),
+            0.,
+            backdrop,
+        );
+        let viewport = Rect::from_min_size(ui.cursor().min, Vec2::new(width, height));
+        let (factor, focus, now) = ui.input(|i| {
+            let focus = i
+                .multi_touch()
+                .map(|touch| touch.center_pos)
+                .or_else(|| i.pointer.hover_pos())
+                .unwrap_or(viewport.center());
+            (i.zoom_delta(), focus, i.time)
+        });
+        let gesture = viewport.contains(focus) && factor.is_finite() && factor > 0. && factor != 1.;
+        if gesture && ui.ctx().current_pass_index() == 0 {
+            self.zoom_by(factor);
+        }
+        let previous = self.last_scale;
         let scale = self.compute_scale(fit_width_avail, available_h);
         self.last_scale = scale;
+        let zooming = self.zoom_mode == ZoomMode::Custom && previous != scale;
+        if zooming {
+            self.sharpen_after = now + 0.095;
+        }
+        let settling = self.sharpen_after > now;
+        if settling {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(
+                    self.sharpen_after - now,
+                ));
+        }
 
         let jump_target = self.scroll_to_page.take();
         let mut jumped = false;
@@ -1422,20 +1578,53 @@ impl ViewerState {
         let suppress_detect = self.suppress_detect_frames > 0;
 
         // Keep the whole page reachable when custom zoom exceeds the viewport.
+        let min_width = content_w;
         let content_w = sizes.iter().fold(content_w, |w, &size| {
             w.max(rotated_dims(size, rotation).0 * scale)
         });
-        egui::ScrollArea::both()
-            .id_salt(("viewer_pages_scroll", generation))
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        let pan = self.editor.panning();
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        let pan = false;
+        let salt = ("viewer_pages_scroll", &self.path, generation);
+        let mut scroll = egui::ScrollArea::both().id_salt(salt);
+        if zooming && jump_target.is_none() {
+            let id = ui.make_persistent_id(egui::Id::new(salt));
+            if let Some(state) = egui::scroll_area::State::load(ui.ctx(), id) {
+                // Keep the same PDF point under the pinch or at the viewport center.
+                // Page gaps, captions and outer margins stay fixed in screen units.
+                let anchor = (if gesture { focus } else { viewport.center() }) - viewport.min;
+                let point = state.offset + anchor;
+                let old_width = sizes.iter().fold(min_width, |w, &size| {
+                    w.max(rotated_dims(size, rotation).0 * previous)
+                });
+                let mut y = point.y;
+                let mut top = pad + label_h;
+                for &size in &sizes {
+                    let h = rotated_dims(size, rotation).1;
+                    let old_h = (h * previous).max(32.);
+                    let new_h = (h * scale).max(32.);
+                    y += (new_h - old_h) * ((point.y - top) / old_h).clamp(0., 1.);
+                    top += old_h + gap + label_h + ui.spacing().item_spacing.y;
+                    if top >= point.y {
+                        break;
+                    }
+                }
+                let x = content_w * 0.5 + (point.x - old_width * 0.5) * scale / previous;
+                scroll = scroll.scroll_offset((Vec2::new(x, y) - anchor).max(Vec2::ZERO));
+            }
+        }
+        scroll
             .max_height(height)
             .auto_shrink([false, false])
             .scroll_source(egui::scroll_area::ScrollSource {
-                drag: false,
+                drag: pan,
                 ..Default::default()
             })
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
                 ui.set_width(content_w);
+                ui.add_space(pad);
                 for (page, &size) in sizes.iter().enumerate() {
                     let (bw, bh) = rotated_dims(size, rotation);
                     let page_w = (bw * scale).max(32.0);
@@ -1457,6 +1646,12 @@ impl ViewerState {
                         } else {
                             (page_rect, Align::Center)
                         };
+                        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                        let (target_rect, align) = self
+                            .editor
+                            .target(page, page_rect, rotation)
+                            .map(|r| (r, Align::Center))
+                            .unwrap_or((target_rect, align));
                         ui.scroll_to_rect_animation(
                             target_rect,
                             Some(align),
@@ -1478,18 +1673,41 @@ impl ViewerState {
                         }
                         let render_w = source_render_width(size, scale, ppp);
                         let key = PageKey {
+                            revision: self.revision(page),
                             generation,
                             page,
                             width_px: render_w,
                             rotation,
                         };
+                        let preview = self
+                            .lru
+                            .iter()
+                            .rev()
+                            .copied()
+                            .filter(|old| {
+                                old.page == page
+                                    && old.generation == generation
+                                    && old.rotation == rotation
+                            })
+                            .min_by_key(|old| {
+                                (
+                                    old.revision != key.revision,
+                                    old.width_px.abs_diff(render_w),
+                                )
+                            });
                         if !self.cache.contains_key(&key)
+                            && (!settling
+                                || (preview.is_none()
+                                    && clip.intersects(page_rect)
+                                    && !self.pending.iter().any(|p| p.page == page)))
                             && !self.pending.contains(&key)
                             && !self.failed.contains(&key)
                         {
                             self.request_page(page, render_w);
                         }
 
+                        ui.painter()
+                            .add(t.shadow_soft().as_shape(page_rect, CornerRadius::same(2)));
                         ui.painter().rect(
                             page_rect,
                             CornerRadius::same(2),
@@ -1497,7 +1715,16 @@ impl ViewerState {
                             t.hairline_soft(),
                             StrokeKind::Middle,
                         );
-                        if let Some(tex) = self.cache.get(&key) {
+                        // Keep the last rendered page visible until its new texture arrives.
+                        let texture = self.cache.get(&key).or_else(|| {
+                            preview
+                                .filter(|old| {
+                                    old.revision == key.revision
+                                        || (old.width_px == render_w && !self.failed.contains(&key))
+                                })
+                                .and_then(|old| self.cache.get(&old))
+                        });
+                        if let Some(tex) = texture {
                             let tex_id = tex.id();
                             ui.painter().image(
                                 tex_id,
@@ -1505,6 +1732,9 @@ impl ViewerState {
                                 Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
                                 Color32::WHITE,
                             );
+                            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                            self.editor
+                                .paint(ui, page, page_rect, rotation, Some(tex_id));
                         } else if self.failed.contains(&key) {
                             ui.painter().text(
                                 page_rect.center(),
@@ -1577,9 +1807,23 @@ impl ViewerState {
             && !self.loading
             && !self.page_sizes.is_empty()
             && self.error.is_none();
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if ready {
+            self.workspace(ui, allow_shortcuts);
+            return;
+        }
         if ready {
             self.toolbar_ui(ui, navigation);
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            if let Some(page) = self
+                .editor
+                .ui(ui, self.path.clone().unwrap(), allow_shortcuts)
+            {
+                self.jump_to_page(page);
+            }
         } else {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            self.home_tabs(ui);
             ui.horizontal(navigation);
         }
         let viewer_h = ui.available_height().max(240.0);
@@ -1624,6 +1868,41 @@ impl ViewerState {
                 },
             );
         });
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) fn resize_edges(ctx: &egui::Context) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    let Some((pos, pressed)) = ctx.input(|i| {
+        let v = i.viewport();
+        if v.maximized.unwrap_or(false) || v.fullscreen.unwrap_or(false) {
+            return None;
+        }
+        Some((i.pointer.hover_pos()?, i.pointer.primary_pressed()))
+    }) else {
+        return;
+    };
+    let r = ctx.screen_rect().shrink(4.);
+    let edge = match (
+        pos.x < r.left(),
+        pos.x > r.right(),
+        pos.y < r.top(),
+        pos.y > r.bottom(),
+    ) {
+        (true, _, true, _) => (D::NorthWest, C::ResizeNwSe),
+        (_, true, _, true) => (D::SouthEast, C::ResizeNwSe),
+        (true, _, _, true) => (D::SouthWest, C::ResizeNeSw),
+        (_, true, true, _) => (D::NorthEast, C::ResizeNeSw),
+        (true, _, _, _) => (D::West, C::ResizeHorizontal),
+        (_, true, _, _) => (D::East, C::ResizeHorizontal),
+        (_, _, true, _) => (D::North, C::ResizeVertical),
+        (_, _, _, true) => (D::South, C::ResizeVertical),
+        _ => return,
+    };
+    ctx.set_cursor_icon(edge.1);
+    if pressed {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(edge.0));
     }
 }
 
@@ -1752,7 +2031,7 @@ mod tests {
         assert!((state.custom_zoom - 0.5 * ZOOM_STEP).abs() < 0.001);
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn write_test_pdf(name: &str, page_count: usize) -> PathBuf {
         use lopdf::{dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.5");
@@ -1799,7 +2078,7 @@ mod tests {
         path
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn worker_opens_document_and_renders_page_into_cache() {
         use std::time::{Duration, Instant};
@@ -1828,6 +2107,7 @@ mod tests {
         let render_w = quantize_render_width(300.0, 1.0);
         state.request_page(0, render_w);
         let key = PageKey {
+            revision: 0,
             generation: state.generation,
             page: 0,
             width_px: render_w,
@@ -1850,6 +2130,7 @@ mod tests {
         state.rotation = 90;
         state.request_page(0, render_w);
         let rotated_key = PageKey {
+            revision: 0,
             generation: state.generation,
             page: 0,
             width_px: render_w,
@@ -1867,6 +2148,12 @@ mod tests {
             state.cache.contains_key(&rotated_key),
             "rotated page render should populate cache"
         );
+        // Wait for native PDF cleanup before the test process unloads Windows DLLs.
+        state.job_tx.take();
+        assert!(matches!(
+            state.event_rx.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
         drop(state);
         let _ = std::fs::remove_file(&path);
     }

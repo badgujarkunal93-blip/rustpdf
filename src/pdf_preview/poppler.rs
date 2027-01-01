@@ -9,6 +9,10 @@ pub struct PdfSession {
 }
 
 impl PdfSession {
+    pub(crate) fn from_sizes(path: PathBuf, sizes: Vec<(f32, f32)>) -> Self {
+        Self { path, sizes }
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let info = crate::pdf_engine::inspect_pdf(path)?;
         ensure!(

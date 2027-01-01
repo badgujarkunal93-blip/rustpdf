@@ -292,6 +292,10 @@ struct ToolCardMeta {
     badge: Option<&'static str>,
 }
 
+pub(crate) fn viewer_tools() -> impl Iterator<Item = (Tool, IconKind, &'static str)> {
+    ALL_TOOLS.iter().map(|m| (m.tool, m.icon, m.title))
+}
+
 const ALL_TOOLS: &[ToolCardMeta] = &[
     // Organize & Split
     ToolCardMeta {
@@ -299,6 +303,9 @@ const ALL_TOOLS: &[ToolCardMeta] = &[
         cat: Category::Organize,
         icon: IconKind::View,
         title: "View PDF",
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        desc: "Find, highlight and edit PDF text",
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         desc: "Read PDFs with continuous scroll",
         badge: Some("New"),
     },
@@ -713,6 +720,7 @@ pub struct RustPdfApp {
     android_download: android_download::AndroidDownload,
     show_shortcuts: bool,
     last_error_raw: Option<String>,
+    parked: Vec<background::DocumentTab>,
     viewer: crate::viewer::ViewerState,
     hotkey_guard: Option<crate::windows_integration::GlobalHotkeyGuard>,
     hotkey_rx: Option<mpsc::Receiver<()>>,
@@ -868,6 +876,7 @@ impl Default for RustPdfApp {
             android_download: Default::default(),
             show_shortcuts: false,
             last_error_raw: None,
+            parked: Vec::new(),
             viewer: crate::viewer::ViewerState::default(),
             hotkey_guard: None,
             hotkey_rx: None,
@@ -1009,6 +1018,9 @@ impl RustPdfApp {
     }
 
     fn request_file_meta(&mut self, path: &Path, inspect_pages: bool) {
+        if self.single_pdf.as_deref() == Some(path) && self.pending_inspect.is_some() {
+            return;
+        }
         if self.file_meta_cache.contains_key(path) || self.file_meta_pending.contains(path) {
             return;
         }
@@ -1443,6 +1455,10 @@ impl RustPdfApp {
 
     pub(crate) fn navigate_to(&mut self, tool: Tool) {
         if self.active_tool != tool {
+            if self.active_tool == Tool::View && tool != Tool::Home && !self.viewer.confirm_leave()
+            {
+                return;
+            }
             self.history_back.push(self.active_tool);
             self.history_forward.clear();
             self.active_tool = tool;
@@ -1467,6 +1483,12 @@ impl RustPdfApp {
     }
 
     pub(crate) fn go_back(&mut self) {
+        if self.active_tool == Tool::View
+            && self.history_back.last().is_some_and(|t| *t != Tool::Home)
+            && !self.viewer.confirm_leave()
+        {
+            return;
+        }
         if let Some(prev) = self.history_back.pop() {
             self.history_forward.push(self.active_tool);
             self.active_tool = prev;
@@ -1476,6 +1498,15 @@ impl RustPdfApp {
     }
 
     pub(crate) fn go_forward(&mut self) {
+        if self.active_tool == Tool::View
+            && self
+                .history_forward
+                .last()
+                .is_some_and(|t| *t != Tool::Home)
+            && !self.viewer.confirm_leave()
+        {
+            return;
+        }
         if let Some(next) = self.history_forward.pop() {
             self.history_back.push(self.active_tool);
             self.active_tool = next;
@@ -1594,8 +1625,11 @@ impl RustPdfApp {
                 }
             }
             Tool::View => {
-                if let Some(p) = pdfs.into_iter().next() {
-                    self.load_single_pdf(p);
+                if !pdfs.is_empty() {
+                    for path in pdfs {
+                        self.load_single_pdf(path);
+                        self.sync_viewer_with_active_pdf();
+                    }
                 } else {
                     self.last_output_path = None;
                     self.status = StatusMessage::Error("View PDF only accepts a .pdf file.".into());
@@ -2093,7 +2127,13 @@ impl RustPdfApp {
                                 } else {
                                     p.parent().unwrap_or(p.as_path())
                                 };
-                                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+                                let _ = std::process::Command::new(if cfg!(target_os = "macos") {
+                                    "/usr/bin/open"
+                                } else {
+                                    "xdg-open"
+                                })
+                                .arg(dir)
+                                .spawn();
                             }
                         }
                         if !p.is_dir()
@@ -2107,7 +2147,13 @@ impl RustPdfApp {
                             }
                             #[cfg(not(windows))]
                             {
-                                let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+                                let _ = std::process::Command::new(if cfg!(target_os = "macos") {
+                                    "/usr/bin/open"
+                                } else {
+                                    "xdg-open"
+                                })
+                                .arg(p)
+                                .spawn();
                             }
                         }
                     }
@@ -2178,7 +2224,18 @@ impl RustPdfApp {
             }
             return;
         }
+        // Poppler can reuse the page dimensions already being read by the inspector.
+        #[cfg(target_os = "linux")]
+        if self.pending_inspect.is_some() && self.single_info.is_none() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Opening PDF...");
+            });
+            return;
+        }
         self.sync_viewer_with_active_pdf();
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        self.prepare_tabs();
         let allow_shortcuts = !self.show_shortcuts
             && !self.is_busy()
             && self.pending_overwrite.is_none()
@@ -2191,10 +2248,44 @@ impl RustPdfApp {
                 .on_hover_text("Back to all PDF tools")
                 .clicked();
             open = ui_kit::ghost_button_with_icon(ui, Some(UiIcon::Folder), "Open", false, true)
-                .on_hover_text("Open another PDF (Ctrl+O)")
+                .on_hover_text(if cfg!(target_os = "macos") {
+                    "Open another PDF (Cmd+O)"
+                } else {
+                    "Open another PDF (Ctrl+O)"
+                })
                 .clicked();
             ui.separator();
         });
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(action) = self.viewer.take_action() {
+            use crate::viewer::ViewerAction;
+            match action {
+                ViewerAction::Navigate(tool) => {
+                    if tool == Tool::Home {
+                        self.home_filter = HomeFilter::All;
+                        self.search_query.clear();
+                    }
+                    self.navigate_to(tool);
+                    if self.active_tool != Tool::View {
+                        self.viewer.set_fullscreen(false, ui.ctx());
+                    }
+                }
+                ViewerAction::Open => open = true,
+                ViewerAction::Select(id) => self.select_tab(id),
+                ViewerAction::Close(id) => self.close_tab(id),
+                ViewerAction::Help => self.show_shortcuts = true,
+                ViewerAction::Theme => {
+                    let dark = !theme::tokens(ui.ctx()).dark;
+                    self.config.theme_mode = if dark {
+                        crate::config::ThemeMode::Dark
+                    } else {
+                        crate::config::ThemeMode::Light
+                    };
+                    theme::apply_studio_theme(ui.ctx(), dark);
+                    self.save_settings();
+                }
+            }
+        }
         if tools {
             self.viewer.set_fullscreen(false, ui.ctx());
             self.navigate_to(Tool::Home);

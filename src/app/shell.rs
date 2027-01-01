@@ -65,8 +65,9 @@ impl eframe::App for RustPdfApp {
         // Persist window size (debounced) when resized. Skip while the viewer
         // is full screen so monitor-sized bounds do not overwrite the saved
         // windowed dimensions.
-        let viewer_fullscreen_persist_guard =
-            self.active_tool == Tool::View && self.viewer.is_fullscreen();
+        let viewer_fullscreen_persist_guard = (self.active_tool == Tool::View
+            && self.viewer.is_fullscreen())
+            || ctx.input(|i| i.viewport().maximized == Some(true));
         let screen_sz = ctx.screen_rect().size();
         if viewer_fullscreen_persist_guard {
             self.window_size_dirty_at = None;
@@ -96,6 +97,12 @@ impl eframe::App for RustPdfApp {
             }
         }
 
+        if ctx.input(|i| i.viewport().close_requested())
+            && (!self.viewer.confirm_leave()
+                || self.parked.iter_mut().any(|t| !t.viewer.confirm_leave()))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.poll_background(ctx);
         let is_busy = self.is_busy();
         if !is_busy {
@@ -114,22 +121,30 @@ impl eframe::App for RustPdfApp {
             let (ctrl_k, ctrl_o, ctrl_s, alt_space, esc, qmark, alt_left, alt_right) =
                 ctx.input(|i| {
                     (
-                        i.modifiers.ctrl && i.key_pressed(egui::Key::K),
-                        i.modifiers.ctrl && i.key_pressed(egui::Key::O),
-                        i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::S),
-                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::Space),
+                        i.modifiers.command && i.key_pressed(egui::Key::K),
+                        i.modifiers.command && i.key_pressed(egui::Key::O),
+                        i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::S),
+                        i.modifiers.alt && !i.modifiers.command && i.key_pressed(egui::Key::Space),
                         i.key_pressed(egui::Key::Escape),
                         i.events
                             .iter()
                             .any(|e| matches!(e, egui::Event::Text(txt) if txt == "?")),
-                        i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::ArrowLeft),
                         i.modifiers.alt
-                            && !i.modifiers.ctrl
+                            && !i.modifiers.command
+                            && i.key_pressed(egui::Key::ArrowLeft),
+                        i.modifiers.alt
+                            && !i.modifiers.command
                             && i.key_pressed(egui::Key::ArrowRight),
                     )
                 });
 
-            if ctrl_k {
+            if self.active_tool == Tool::View
+                && cfg!(any(windows, target_os = "linux", target_os = "macos"))
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K))
+            {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                self.viewer.focus_tools();
+            } else if ctrl_k {
                 self.navigate_to(Tool::Home);
                 ctx.memory_mut(|m| m.request_focus(egui::Id::new("home_search_input")));
             } else if alt_space {
@@ -138,9 +153,6 @@ impl eframe::App for RustPdfApp {
                     self.pick_single_pdf_async();
                 }
             } else if ctrl_o {
-                if self.active_tool == Tool::Home || self.active_tool == Tool::Settings {
-                    self.navigate_to(Tool::Organize);
-                }
                 self.pick_single_pdf_async();
             } else if ctrl_s {
                 self.trigger_active_tool_save();
@@ -162,6 +174,8 @@ impl eframe::App for RustPdfApp {
                     self.show_shortcuts = false;
                 } else if org_modal_open {
                     ctx.data_mut(|d| d.insert_temp(org_modal_id, false));
+                } else if self.active_tool == Tool::View && self.viewer.escape_editor() {
+                    ctx.request_repaint();
                 } else if self.active_tool == Tool::View && self.viewer.is_fullscreen() {
                     self.viewer.set_fullscreen(false, ctx);
                 } else if self.active_tool == Tool::Home && !self.search_query.is_empty() {
@@ -186,6 +200,41 @@ impl eframe::App for RustPdfApp {
                 || self.viewer.path().is_some()
                 || self.viewer.is_fullscreen());
 
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            let waiting_for_sizes = cfg!(target_os = "linux")
+                && self.pending_inspect.is_some()
+                && self.single_info.is_none();
+            let custom = (reading && !waiting_for_sizes) || self.active_tool == Tool::Home;
+            let id = egui::Id::new("custom_window_frame");
+            if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != custom {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!custom));
+                ctx.data_mut(|d| d.insert_temp(id, custom));
+            }
+            if custom {
+                crate::viewer::resize_edges(ctx);
+            }
+        }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if self.active_tool == Tool::Home {
+            use crate::viewer::ViewerAction;
+            self.prepare_tabs();
+            egui::TopBottomPanel::top("home_document_tabs")
+                .exact_height(36.)
+                .frame(Frame::NONE)
+                .show(ctx, |ui| self.viewer.home_tabs(ui));
+            match self.viewer.take_action() {
+                Some(ViewerAction::Navigate(tool)) => {
+                    self.home_filter = HomeFilter::All;
+                    self.search_query.clear();
+                    self.navigate_to(tool);
+                }
+                Some(ViewerAction::Select(id)) => self.select_tab(id),
+                Some(ViewerAction::Close(id)) => self.close_tab(id),
+                Some(ViewerAction::Open) => self.pick_single_pdf_async(),
+                _ => {}
+            }
+        }
         // 1. Studio top bar with centered search and aligned utility controls
         if !reading {
             egui::TopBottomPanel::top("top_bar").show_separator_line(false)
@@ -202,17 +251,20 @@ impl eframe::App for RustPdfApp {
                 ui.horizontal_centered(|ui| {
                     let brand_size = Vec2::splat(40.0);
                     let (brand_rect, brand_resp) = ui.allocate_exact_size(brand_size, Sense::click());
-                    ui.painter().rect_filled(
-                        brand_rect,
-                        CornerRadius::same(theme::RADIUS_CONTROL),
-                        theme::Tokens::LIGHT.accent,
-                    );
-                    icons::paint_icon_mono(
-                        ui.painter(),
-                        brand_rect.shrink(8.0),
-                        IconKind::RustPdfLogo,
-                        theme::Tokens::LIGHT.accent_fg,
-                    );
+                    let id = egui::Id::new("rustpdf_brand");
+                    let cached = ui.ctx().data(|data| data.get_temp::<egui::TextureHandle>(id));
+                    let logo = cached.unwrap_or_else(|| {
+                        let image = image::load_from_memory(include_bytes!("../../assets/rustpdf.png"))
+                            .expect("bundled RustPDF logo").to_rgba8();
+                        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                            [image.width() as usize, image.height() as usize], &image,
+                        );
+                        let texture = ui.ctx().load_texture("rustpdf_brand", pixels, egui::TextureOptions::LINEAR);
+                        ui.ctx().data_mut(|data| data.insert_temp(id, texture.clone()));
+                        texture
+                    });
+                    ui.painter().image(logo.id(), brand_rect,
+                        egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), egui::Color32::WHITE);
                     if brand_resp
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text("RustPDF — Home")
@@ -223,7 +275,7 @@ impl eframe::App for RustPdfApp {
                     }
                     let (wordmark, _) = ui.allocate_exact_size(Vec2::new(158.0, brand_size.y), Sense::hover());
                     let painter = ui.painter();
-                    let name = painter.layout_no_wrap("RustPDF".into(), theme::font_section_lg(), t.text_primary);
+                    let name = painter.layout_no_wrap("RustPDF".into(), theme::font_emphasis(17.), t.text_primary);
                     let subtitle = painter.layout_no_wrap("Offline PDF Studio".into(), theme::font_caption(), t.text_secondary);
                     let top = brand_rect.center().y - (name.size().y + subtitle.size().y) * 0.5;
                     let origin = Pos2::new(wordmark.left(), top);
@@ -537,13 +589,26 @@ impl eframe::App for RustPdfApp {
                             self.android_download.open = true;
                         }
                         if !compact_sidebar && ui.available_height() > 24.0 {
-                            ui.horizontal(|ui| {
-                                ui.add_space(SP_4);
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
-                                icons::paint_ui_icon(ui.painter(), r, UiIcon::Shield, t.success);
-                                ui.label(theme::type_caption("Files stay on this device", t));
-                            });
+                            let (row, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 24.),
+                                Sense::hover(),
+                            );
+                            let text = ui.painter().layout_no_wrap(
+                                "Files stay on this device".into(),
+                                theme::font_caption(),
+                                t.text_secondary,
+                            );
+                            let x = row.center().x - (text.size().x + 25.) * 0.5;
+                            let icon = egui::Rect::from_center_size(
+                                Pos2::new(x + 8.5, row.center().y),
+                                Vec2::splat(17.),
+                            );
+                            icons::paint_ui_icon(ui.painter(), icon, UiIcon::Shield, t.success);
+                            ui.painter().galley(
+                                Pos2::new(x + 25., row.center().y - text.size().y * 0.5 - 1.),
+                                text,
+                                t.text_secondary,
+                            );
                         }
                     });
                 });
@@ -553,13 +618,13 @@ impl eframe::App for RustPdfApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t.bg_app).inner_margin(Margin::symmetric(
                 if reading {
-                    6
+                    0
                 } else if ctx.screen_rect().width() < 1120.0 {
                     SP_16 as i8
                 } else {
                     SP_32 as i8
                 },
-                if reading { 4 } else { SP_28 as i8 },
+                if reading { 0 } else { SP_28 as i8 },
             )))
             .show(ctx, |ui| {
                 if self.active_tool == Tool::View {

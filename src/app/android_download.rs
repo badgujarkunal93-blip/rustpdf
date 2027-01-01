@@ -37,7 +37,11 @@ impl AndroidDownload {
         let center = if compact {
             rect.center()
         } else {
-            rect.left_center() + Vec2::new(24., 0.)
+            let width = p
+                .layout_no_wrap(label.into(), egui::FontId::proportional(14.), t.success)
+                .size()
+                .x;
+            rect.center() - Vec2::new((width + 11.) * 0.5, 0.)
         };
         let stroke = Stroke::new(1.7_f32, t.success);
         let pt = |x, y| center + Vec2::new(x, y);
@@ -49,7 +53,7 @@ impl AndroidDownload {
         );
         if !compact {
             p.text(
-                pt(19., 0.),
+                pt(19., -1.),
                 egui::Align2::LEFT_CENTER,
                 label,
                 egui::FontId::proportional(14.),

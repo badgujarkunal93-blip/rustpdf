@@ -269,6 +269,16 @@ impl RustPdfApp {
         if needs_reload {
             self.viewer_synced_request_id = self.active_doc_request_id;
             match active_pdf {
+                #[cfg(target_os = "linux")]
+                Some(path) => {
+                    let sizes = self
+                        .single_info
+                        .as_ref()
+                        .filter(|i| !i.is_encrypted && !i.page_sizes_pt.is_empty())
+                        .map(|i| i.page_sizes_pt.clone());
+                    self.viewer.open_with_sizes(path, sizes);
+                }
+                #[cfg(not(target_os = "linux"))]
                 Some(path) => self.viewer.open(path),
                 None => self.viewer.clear(),
             }

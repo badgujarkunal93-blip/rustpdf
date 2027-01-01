@@ -52,6 +52,15 @@ fn find_windres() -> Option<PathBuf> {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/pdf_preview/quartz.c");
+        cc::Build::new()
+            .file("src/pdf_preview/quartz.c")
+            .compile("quartz_pdf");
+        println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        println!("cargo:rustc-link-lib=framework=CoreFoundation");
+        return;
+    }
     println!("cargo:rerun-if-changed=assets/rustpdf.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {

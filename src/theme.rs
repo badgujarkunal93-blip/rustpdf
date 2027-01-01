@@ -332,6 +332,10 @@ pub fn type_label_upper(text: impl Into<String>, t: Tokens) -> RichText {
 // Offline Native Font Loading (Segoe UI on Windows)
 // =============================================================================
 
+pub fn font_emphasis(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("studio_semibold".into()))
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let candidates: &[(&str, &str)] = &[
@@ -363,6 +367,22 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name("lucide".into()), vec!["lucide".into()]);
+    let mut emphasis = fonts.families[&FontFamily::Proportional].clone();
+    for path in [
+        r"C:\Windows\Fonts\seguisb.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ] {
+        if let Ok(data) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert("semibold".into(), Arc::new(FontData::from_owned(data)));
+            emphasis.insert(0, "semibold".into());
+            break;
+        }
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("studio_semibold".into()), emphasis);
     ctx.set_fonts(fonts);
 }
 

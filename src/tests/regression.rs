@@ -89,7 +89,7 @@ fn repeated_document_operations_concurrent_export_cancel_and_retry() {
 }
 
 // Four solid quadrants give a platform-independent reference without font rasterization.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod visual {
     use super::*;
     const RED: [u8; 3] = [255, 0, 0];

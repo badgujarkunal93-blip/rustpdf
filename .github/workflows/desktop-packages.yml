@@ -1,0 +1,67 @@
+name: Linux and macOS packages
+on:
+  push:
+    branches: ['release/desktop-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Test native PDF rendering and desktop tools
+        run: cargo test --locked
+      - name: Build and verify universal Mac disk image
+        run: bash installer/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dist/RustPDF-macOS-universal.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+      - name: Install PDF renderer and desktop runtime
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1 xvfb xauth openbox xdotool
+
+      - name: Check formatting and lint
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests including accessibility XML compatibility
+        run: cargo test --locked
+
+      - name: Check all targets (including tests)
+        run: cargo check --locked --all-targets
+
+      - name: Build and smoke-test Linux release
+        run: |
+          cargo build --release --locked
+          mkdir -p dist/linux
+          cp target/release/rustpdf README.md LICENSE assets/lucide-LICENSE.txt dist/linux/
+          cp tests/zbus_xml-LICENSE-MIT dist/linux/
+          tar -czf dist/RustPDF-linux-x64.tar.gz -C dist/linux .
+          xvfb-run -a -s "-screen 0 1600x1000x24" python3 installer/test_linux_archive.py dist/RustPDF-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/RustPDF-linux-x64.tar.gz
+          if-no-files-found: error
+

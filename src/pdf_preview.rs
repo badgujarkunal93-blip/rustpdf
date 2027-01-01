@@ -238,7 +238,7 @@ pub fn render_pdf_preview(
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn render_pdf_preview(
     _path: &Path,
     _target_width_px: u32,
@@ -355,7 +355,7 @@ pub fn render_single_pdf_page(
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn render_single_pdf_page(
     _path: &Path,
     _page_index: usize,
@@ -409,12 +409,17 @@ impl PdfSession {
     /// Returns each page's display size in DIPs, matching the orientation the
     /// Windows.Data.Pdf renderer will produce.
     pub fn page_sizes(&self) -> Result<Vec<(f32, f32)>> {
-        let count = self
+        self.size_range(0..self.page_count()?)
+    }
+    pub(crate) fn page_count(&self) -> Result<usize> {
+        Ok(self
             .doc
             .PageCount()
-            .context("Failed to read PDF page count")? as usize;
-        let mut sizes = Vec::with_capacity(count);
-        for i in 0..count {
+            .context("Failed to read PDF page count")? as usize)
+    }
+    pub(crate) fn size_range(&self, range: std::ops::Range<usize>) -> Result<Vec<(f32, f32)>> {
+        let mut sizes = Vec::with_capacity(range.len());
+        for i in range {
             let idx = u32::try_from(i).context("Page index exceeds supported range")?;
             let page = self
                 .doc
@@ -499,10 +504,10 @@ impl PdfSession {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub struct PdfSession;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl PdfSession {
     pub fn open(_path: &Path) -> Result<Self> {
         anyhow::bail!("Native PDF viewing is only available on Windows.")
@@ -517,12 +522,19 @@ impl PdfSession {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod quartz;
+#[cfg(target_os = "macos")]
+pub(crate) use quartz::render_edited_page;
+#[cfg(target_os = "macos")]
+pub use quartz::{render_at_dpi, render_pdf_preview, render_single_pdf_page, PdfSession};
+
 #[cfg(target_os = "linux")]
 mod poppler;
 #[cfg(target_os = "linux")]
 pub use poppler::{render_at_dpi, render_pdf_preview, render_single_pdf_page, PdfSession};
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     use lopdf::{dictionary, Document, Object, Stream};
@@ -699,4 +711,68 @@ mod tests {
         );
         let _ = std::fs::remove_file(&path);
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn render_edited_page(bytes: &[u8], width: u32) -> Result<RenderedPage> {
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+    let guard = WinRtApartmentGuard::acquire()?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.get()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    let doc = windows::Data::Pdf::PdfDocument::LoadFromStreamAsync(&stream)?.get()?;
+    PdfSession {
+        doc,
+        _winrt_guard: guard,
+    }
+    .render_page(0, width)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn render_edited_page(bytes: &[u8], width: u32) -> Result<RenderedPage> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new("pdftoppm")
+        .args([
+            "-singlefile",
+            "-png",
+            "-cropbox",
+            "-scale-to-x",
+            &width.to_string(),
+            "-scale-to-y",
+            "-1",
+            "-W",
+            "8193",
+            "-H",
+            "8193",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let output = std::thread::scope(|scope| -> Result<_> {
+        let send = scope.spawn(move || input.write_all(bytes));
+        let result = child.wait_with_output()?;
+        send.join()
+            .map_err(|_| anyhow::anyhow!("Preview input failed"))??;
+        Ok(result)
+    })?;
+    anyhow::ensure!(output.status.success(), "Cannot preview edited page");
+    let image = image::load_from_memory(&output.stdout)?.into_rgba8();
+    anyhow::ensure!(
+        image.width() <= 8192 && image.height() <= 8192,
+        "Preview is too large"
+    );
+    Ok(RenderedPage {
+        width: image.width() as usize,
+        height: image.height() as usize,
+        rgba: image.into_raw(),
+    })
 }

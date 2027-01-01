@@ -188,7 +188,8 @@ impl RustPdfApp {
                             18.0,
                             ink,
                         );
-                        let pos = Pos2::new(start + 26.0, rect.center().y - label.size().y * 0.5);
+                        let pos =
+                            Pos2::new(start + 26.0, rect.center().y - label.size().y * 0.5 - 1.5);
                         painter.galley(pos, label, ink);
                         if preview
                             .on_hover_cursor(egui::CursorIcon::PointingHand)

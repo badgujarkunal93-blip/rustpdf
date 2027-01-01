@@ -149,8 +149,8 @@ impl RustPdfApp {
         if !ui.ctx().wants_keyboard_input() {
             let (undo_k, redo_k) = ui.ctx().input(|i| {
                 (
-                    i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
-                    i.modifiers.ctrl
+                    i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                    i.modifiers.command
                         && (i.key_pressed(egui::Key::Y)
                             || (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
                 )
@@ -320,8 +320,8 @@ impl RustPdfApp {
                             .on_hover_text("Export selected pages");
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            do_redo = action(ui, UiIcon::Redo, "Redo (Ctrl+Y)", can_redo, false);
-                            do_undo = action(ui, UiIcon::Undo, "Undo (Ctrl+Z)", can_undo, false);
+                            do_redo = action(ui, UiIcon::Redo, if cfg!(target_os = "macos") { "Redo (Cmd+Shift+Z)" } else { "Redo (Ctrl+Y)" }, can_redo, false);
+                            do_undo = action(ui, UiIcon::Undo, if cfg!(target_os = "macos") { "Undo (Cmd+Z)" } else { "Undo (Ctrl+Z)" }, can_undo, false);
                         });
                     });
 

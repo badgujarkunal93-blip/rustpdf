@@ -1195,3 +1195,7 @@ pub fn run_batch_parallel_cancellable<W, F>(
 #[cfg(test)]
 #[path = "pdf_engine/tests.rs"]
 mod tests;
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[path = "pdf_engine/editor.rs"]
+pub(crate) mod editor;

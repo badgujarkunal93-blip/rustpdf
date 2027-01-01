@@ -21,13 +21,19 @@ impl RustPdfApp {
     }
 
     pub(super) fn pick_single_pdf_async(&mut self) {
+        let multiple = cfg!(any(windows, target_os = "linux", target_os = "macos"))
+            && matches!(self.active_tool, Tool::Home | Tool::View);
         let initial = self.last_used_dir.clone();
         self.open_dialog(move || {
             let mut d = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
             if let Some(dir) = initial {
                 d = d.set_directory(dir);
             }
-            DialogResult::File(DialogTarget::SinglePdf, d.pick_file())
+            if multiple {
+                DialogResult::Files(DialogTarget::SinglePdf, d.pick_files())
+            } else {
+                DialogResult::File(DialogTarget::SinglePdf, d.pick_file())
+            }
         });
     }
 

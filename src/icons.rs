@@ -41,6 +41,7 @@ pub enum IconKind {
     Redact,
     #[allow(dead_code)]
     Upload,
+    #[allow(dead_code)]
     RustPdfLogo,
 }
 

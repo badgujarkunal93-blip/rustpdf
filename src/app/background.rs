@@ -1,6 +1,82 @@
 use super::*;
 
+pub(super) struct DocumentTab {
+    id: u64,
+    path: PathBuf,
+    pub(super) viewer: crate::viewer::ViewerState,
+    info: Option<PdfInfo>,
+    inspection: Option<InspectTask>,
+}
+
 impl RustPdfApp {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn prepare_tabs(&mut self) {
+        let mut tabs: Vec<_> = self
+            .parked
+            .iter()
+            .map(|t| (t.id, t.path.clone(), t.viewer.dirty()))
+            .collect();
+        if let Some(path) = self.viewer.path().or(self.single_pdf.as_deref()) {
+            tabs.push((
+                self.active_doc_request_id,
+                path.to_owned(),
+                self.viewer.dirty(),
+            ));
+        }
+        tabs.sort_by_key(|t| t.0);
+        self.viewer.tabs = tabs;
+    }
+
+    fn park_current(&mut self) {
+        let Some(path) = self.viewer.path().map(Path::to_owned) else {
+            return;
+        };
+        self.viewer.park();
+        self.parked.push(DocumentTab {
+            id: self.active_doc_request_id,
+            path,
+            viewer: std::mem::take(&mut self.viewer),
+            info: self.single_info.take(),
+            inspection: self.pending_inspect.take(),
+        });
+    }
+
+    pub(super) fn select_tab(&mut self, id: u64) {
+        if let Some(index) = self.parked.iter().position(|t| t.id == id) {
+            let tab = self.parked.remove(index);
+            self.park_current();
+            self.clear_single_pdf();
+            self.active_doc_request_id = id;
+            self.viewer_synced_request_id = id;
+            self.viewer = tab.viewer;
+            self.pending_inspect = tab.inspection;
+            self.redact_source_mtime = Self::file_mtime(&tab.path);
+            self.single_pdf = Some(tab.path.clone());
+            if let Some(info) = tab.info {
+                self.apply_loaded_pdf_info(tab.path, info);
+            }
+        }
+        self.navigate_to(Tool::View);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn close_tab(&mut self, id: u64) {
+        if let Some(index) = self.parked.iter().position(|t| t.id == id) {
+            if self.parked[index].viewer.confirm_leave() {
+                self.parked.remove(index);
+            }
+        } else if id == self.active_doc_request_id {
+            self.clear_single_pdf();
+            if self.single_pdf.is_none() && self.active_tool == Tool::View {
+                if let Some(tab) = self.parked.last() {
+                    self.select_tab(tab.id);
+                } else {
+                    self.navigate_to(Tool::Home);
+                }
+            }
+        }
+    }
+
     pub(super) fn run_async<F>(
         &mut self,
         label: impl Into<String>,
@@ -62,6 +138,21 @@ impl RustPdfApp {
     }
 
     pub(super) fn load_single_pdf(&mut self, path: PathBuf) {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if self.active_tool == Tool::View {
+            if self.viewer.path() == Some(path.as_path()) {
+                return;
+            }
+            if let Some(tab) = self.parked.iter().find(|t| t.path == path) {
+                self.select_tab(tab.id);
+                return;
+            }
+            self.park_current();
+        }
+        if !self.viewer.confirm_leave() {
+            return;
+        }
+        self.viewer.clear();
         self.redact_source_mtime = Self::file_mtime(&path);
         self.redact_rects.clear();
         self.redact_drag_start = None;
@@ -112,6 +203,9 @@ impl RustPdfApp {
     }
 
     pub(crate) fn clear_single_pdf(&mut self) {
+        if !self.viewer.confirm_leave() {
+            return;
+        }
         self.redact_source_mtime = None;
         self.redact_rects.clear();
         self.redact_drag_start = None;
@@ -120,6 +214,7 @@ impl RustPdfApp {
         self.pending_inspect = None;
         self.pending_preview = None;
         self.pending_overwrite = None;
+        self.viewer.clear();
         self.single_pdf = None;
         self.single_info = None;
         self.organize_pages.clear();
@@ -142,6 +237,16 @@ impl RustPdfApp {
     }
 
     pub(super) fn apply_loaded_pdf_info(&mut self, path: PathBuf, info: PdfInfo) {
+        // Home and the viewer share the active document's inspection result.
+        self.file_meta_cache.insert(
+            path.clone(),
+            CachedFileMeta {
+                exists: true,
+                size_bytes: info.file_size_bytes,
+                page_count: Some(info.page_count),
+                modified: self.redact_source_mtime,
+            },
+        );
         let max_p = info.page_count.max(1) as u32;
         if self.active_tool == Tool::RemovePages {
             self.page_ranges.clear();

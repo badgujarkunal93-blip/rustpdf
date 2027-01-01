@@ -68,6 +68,17 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        // Avoid blocking the Windows event loop in the AMD OpenGL SwapBuffers path.
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: {
+            let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+            if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
+                setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+            }
+            options
+        },
         ..Default::default()
     };
 

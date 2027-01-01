@@ -95,6 +95,13 @@ impl RustPdfApp {
                 }
                 self.img2pdf_files.extend(files);
             }
+            DialogResult::Files(DialogTarget::SinglePdf, Some(files)) => {
+                self.navigate_to(Tool::View);
+                for path in files {
+                    self.load_single_pdf(path);
+                    self.sync_viewer_with_active_pdf();
+                }
+            }
             DialogResult::File(DialogTarget::SinglePdf, Some(f)) => {
                 if matches!(self.active_tool, Tool::Home | Tool::Settings) {
                     self.navigate_to(Tool::View);
