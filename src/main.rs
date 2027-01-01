@@ -3,7 +3,6 @@
 mod app;
 mod config;
 mod icons;
-#[cfg(windows)]
 mod notices;
 mod pdf_engine;
 mod pdf_preview;

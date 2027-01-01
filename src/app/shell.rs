@@ -11,7 +11,6 @@ impl eframe::App for RustPdfApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(windows)]
         self.notices.poll(ctx);
         // Keep ThemeMode::System synchronized with OS preference
         if self.config.theme_mode == crate::config::ThemeMode::System {

@@ -13,15 +13,16 @@ image = "0.25"
 rfd = "0.15"
 rayon = "1.10"
 anyhow = "1.0"
+semver = "1"
+serde_json = "1"
+ureq = "3"
+url = "2"
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.32", features = ["wgpu"] }
-semver = "1"
-serde_json = "1"
-ureq = "3"
 sha2 = "0.11"
 windows = { version = "0.58", features = [
     "Data_Pdf",

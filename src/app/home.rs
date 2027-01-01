@@ -120,6 +120,7 @@ impl RustPdfApp {
         let q = self.search_query.trim().to_ascii_lowercase();
         let dashboard = q.is_empty() && self.home_filter == HomeFilter::All;
         if dashboard {
+            self.notices.dashboard_notice(ui);
             if ui_kit::drop_zone_hero(ui, avail_w) {
                 self.pick_single_pdf_async();
             }
@@ -329,11 +330,6 @@ impl RustPdfApp {
                 });
                 ui.add_space(SP_24);
             }
-        }
-
-        #[cfg(windows)]
-        if dashboard {
-            self.notices.dashboard_notice(ui);
         }
 
         // 4. All Tools Section (4-col wide, 2-col medium, 1-col narrow — zero right-edge clip!)

@@ -3377,6 +3377,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "ureq",
+ "url",
  "windows 0.58.0",
  "zbus",
  "zbus_xml",

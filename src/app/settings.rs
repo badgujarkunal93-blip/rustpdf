@@ -253,7 +253,6 @@ impl RustPdfApp {
                 "All PDF processing stays on your device. No usage telemetry.",
                 t,
             ));
-            #[cfg(windows)]
             self.notices.settings(ui);
             ui.add_space(SP_4);
             ui.label(theme::type_muted(

@@ -547,7 +547,6 @@ const ALL_TOOLS: &[ToolCardMeta] = &[
 ];
 
 pub struct RustPdfApp {
-    #[cfg(windows)]
     notices: crate::notices::Notices,
     active_tool: Tool,
     history_back: Vec<Tool>,
@@ -741,7 +740,6 @@ impl Default for RustPdfApp {
         let (lazy_preview_tx, lazy_preview_rx) = mpsc::channel();
         let (file_meta_tx, file_meta_rx) = mpsc::channel();
         Self {
-            #[cfg(windows)]
             notices: Default::default(),
             active_tool: Tool::Home,
             history_back: Vec::new(),
