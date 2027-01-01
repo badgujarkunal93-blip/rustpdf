@@ -1,7 +1,7 @@
-name: Windows 0.3.7 packages
+name: Windows 0.3.8 packages
 on:
   push:
-    branches: [release/windows-0.3.7]
+    branches: [release/desktop-0.3.8]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --locked -- --test-threads=1
 
       - name: Stress test redaction and concurrent exports on release tags
         env:
