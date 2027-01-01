@@ -3,7 +3,7 @@ name: CI & Release
 on:
   push:
     branches: [main, 'rollout/windows-android-*']
-    tags: ["v*"]
+    tags: ["v*", "!v0.3.7"]
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -1,31 +1,41 @@
 ![RustPDF — Offline PDF toolkit. Your files stay on your device.](docs/images/readme.svg)
 
 <p align="center">
-  <a href="#download"><strong>Download</strong></a> ·
-  <a href="#inside-rustpdf">Screenshots</a> ·
-  <a href="#features">30 tools</a> ·
-  <a href="#build-from-source">Build</a> ·
-  <a href="https://badgujarkunal93-blip.github.io/rustpdf/">Website</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="#download"><img src="docs/images/readme/nav-download.svg" width="94" alt="Download"></a>
+  <a href="#inside-rustpdf"><img src="docs/images/readme/nav-screenshots.svg" width="106" alt="Screenshots"></a>
+  <a href="#all-30-tools"><img src="docs/images/readme/nav-30.svg" width="78" alt="30 tools"></a>
+  <a href="#build-from-source"><img src="docs/images/readme/nav-build.svg" width="60" alt="Build"></a>
+  <a href="#privacy"><img src="docs/images/readme/nav-privacy.svg" width="72" alt="Privacy"></a>
+  <a href="https://badgujarkunal93-blip.github.io/rustpdf/"><img src="docs/images/readme/nav-website.svg" width="94" alt="Website ↗"></a>
+  <a href="LICENSE"><img src="docs/images/readme/nav-mit.svg" width="98" alt="MIT license"></a>
 </p>
 
-**RustPDF** lets you read, rearrange and export PDFs offline on Windows, Android and Linux. Drag a misplaced scan back into order, merge it with another file and shrink the result for email. You can do it all without an account or an upload.
+**RustPDF** brings 30 PDF tools to Windows, macOS, Android and Linux. Read, organize and export documents offline, without an account or upload.
 
 ## Download
 
-| Platform | Get RustPDF | Other options |
-| :--- | :--- | :--- |
-| Windows x64 | [**Install v0.3.6**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-0.3.6-Setup-x64.exe) | [Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/RustPDF-0.3.6-Standalone-x64.exe) |
-| Android 8+ | [**Universal APK v0.6.1**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/RustPDF-0.6.1-universal.apk) | [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.1/android/README.md) |
-| Ubuntu 24.04 x64 | [**Linux archive v0.2.0**](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/RustPDF-linux-x64.tar.gz) | [Setup instructions](#linux-setup) |
-
-**[Android 0.6.1](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.6.1)** adds an optional GitHub star prompt. You can also open **Home → Star RustPDF on GitHub** at any time. A reminder is scheduled only if you ask for it.
+<p align="center">
+  <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.7/RustPDF-0.3.7-Setup-x64.exe"><img src="docs/images/readme/windows.svg" width="24%" alt="Download Windows x64   /   v0.3.7 Installer · EXE"></a>
+  <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/desktop-v0.3.7/RustPDF-macOS-universal.dmg"><img src="docs/images/readme/macos.svg" width="24%" alt="Download macOS v0.3.7 for Apple Silicon and Intel (DMG)"></a>
+  <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/RustPDF-0.6.1-universal.apk"><img src="docs/images/readme/android.svg" width="24%" alt="Download Android 8+   /   v0.6.1 Universal APK"></a>
+  <a href="https://github.com/badgujarkunal93-blip/rustpdf/releases/download/desktop-v0.3.7/RustPDF-linux-x64.tar.gz"><img src="docs/images/readme/linux.svg" width="24%" alt="Download Linux Ubuntu 24.04 x64   /   v0.3.7 Archive · TAR.GZ"></a>
+</p>
 
 <details>
-<summary>Installation notes, SHA-256 checksums and release history</summary>
+<summary><strong>More downloads and installation guides</strong></summary>
+
+[Portable ZIP](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.7/RustPDF-windows-x64-portable.zip) · [Standalone EXE](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.7/RustPDF-0.3.7-Standalone-x64.exe) · [Windows release notes](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/v0.3.7) · [Android release notes](https://github.com/badgujarkunal93-blip/rustpdf/releases/tag/android-v0.6.1) · [Android guide](https://github.com/badgujarkunal93-blip/rustpdf/blob/android-v0.6.1/android/README.md) · [macOS setup](#macos-setup) · [Linux setup](#linux-setup) · [All releases](https://github.com/badgujarkunal93-blip/rustpdf/releases) · [Verify your download](#verify-your-download)
+
+**New in RustPDF v0.3.7 for Windows, Linux and macOS**
+
+Open several PDFs in tabs, switch between them without losing pending edits, and pinch to zoom on supported devices. Select and highlight text, or double-click a text box in Edit mode to change it. Export your edits to a new PDF.
 
 - **Windows** — The installer adds Start Menu shortcuts and offers PDF integration. Choose the standalone executable to skip installation. The desktop binaries are unsigned, so Windows may show a publisher warning.
 - **Android** — Open the signed APK and confirm installation. The same package works on ARM and x86 devices.
+
+### macOS setup
+
+[Download the universal DMG](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/desktop-v0.3.7/RustPDF-macOS-universal.dmg) for Apple Silicon and Intel (macOS 11+). [Verify its SHA-256](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/desktop-v0.3.7/SHA256SUMS.txt), open the disk image and drag RustPDF to Applications. This build is ad hoc signed and not notarized. If macOS blocks it, use **System Settings → Privacy & Security → Open Anyway** only after verifying the download.
 
 ### Linux setup
 
@@ -35,7 +45,24 @@ Run the following command, extract the archive and launch `./rustpdf` from the e
 sudo apt install poppler-utils libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libgl1
 ```
 
-Compare your download with the SHA-256 checksums for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.6/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.2.0/SHA256SUMS.txt). [Browse all releases](https://github.com/badgujarkunal93-blip/rustpdf/releases).
+### Verify your download
+
+Compare the SHA-256 hash of the file you downloaded with its entry in the checksum list for [Windows](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/v0.3.7/SHA256SUMS.txt), [Android](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/android-v0.6.1/SHA256SUMS.txt) or [Linux and macOS](https://github.com/badgujarkunal93-blip/rustpdf/releases/download/desktop-v0.3.7/SHA256SUMS.txt).
+
+<details>
+<summary>Show checksum commands for Windows and Linux</summary>
+
+Run the matching command from your downloads folder.
+
+```powershell
+Get-FileHash .\RustPDF-0.3.7-Setup-x64.exe -Algorithm SHA256
+```
+
+```sh
+sha256sum RustPDF-linux-x64.tar.gz
+```
+
+</details>
 
 </details>
 
@@ -43,13 +70,9 @@ Compare your download with the SHA-256 checksums for [Windows](https://github.co
 
 [![Desktop organizer with Blue ridge moved from page 3 to page 2 and a full-page preview](docs/images/organize.png)](docs/images/organize.png)
 
-**Fix a scan without losing the original.** In this desktop example, *Blue ridge* started on page 3. Drag its thumbnail to the second slot, check the preview and choose **Save as copy**. Choose **Save** to confirm replacing the original.
-
 | Read on Android | Jump to a page | Find a tool |
 | :---: | :---: | :---: |
 | [![Android reader](android/screenshots/reader.png)](android/screenshots/reader.png) | [![Android page thumbnails](android/screenshots/pages.png)](android/screenshots/pages.png) | [![Android tool search](android/screenshots/tools.png)](android/screenshots/tools.png) |
-
-On Android, tap the page counter to jump straight to a page. Use the download arrow to extract pages or export images. When you return from a tool, the reader takes you back to your place.
 
 <details>
 <summary>More desktop screenshots · v0.2.0</summary>
@@ -68,17 +91,28 @@ On Android, tap the page counter to jump straight to a page. Use the download ar
 
 ## Features
 
+![Merge selected pages into one PDF, compress to a target size, export pictures or pages, and place a signature image on a form.](docs/images/readme/features.gif)
+
+<details>
+<summary>Which tool should I use?</summary>
+
 | What you need | How to do it |
 | :--- | :--- |
 | One PDF from several reports | In **Merge PDF**, reorder the files and enter a different page range for each one. |
 | A smaller email attachment | In **Compress PDF**, set a target size or adjust image quality and resolution. |
 | A figure for a presentation | Use **Extract PDF Images** for the embedded picture or **PDF to Images** for the whole page. |
-| A signature on a form | In **Sign PDF**, position a signature image on the page. This adds a visible mark, not a digital certificate. |
+| A signature on a form | In **Sign PDF**, drag your signature onto the line and resize it from a corner. This adds a visible image without digitally certifying the PDF. |
+
+</details>
+
+### All 30 tools
+
+![RustPDF tool directory with icons for organizing, converting, signing and optimizing PDFs. Each tool is described below.](docs/images/readme/tools.png)
 
 On desktop, press <kbd>Ctrl</kbd> + <kbd>K</kbd> to search tools. Star a tool to keep it in **Favorites**.
 
 <details>
-<summary><strong>All 30 tools and desktop batch processing</strong></summary>
+<summary><strong>Tool descriptions and desktop batch processing</strong></summary>
 
 ### Organize & split
 
@@ -130,7 +164,22 @@ Desktop batch mode is available for supported operations, including compression,
 
 ## Privacy
 
-RustPDF processes PDFs locally. Windows and Android contact GitHub to check for updates. Windows checks GitHub for updates and announcements on startup and every 30 minutes while open. Installed x64 copies download updates in the background by default and run Setup on exit. Disable automatic installation or all checks in **Settings → Privacy & About**. RustPDF verifies the installer against the SHA-256 digest from GitHub. Windows may ask for administrator approval. Portable copies use manual downloads. Announcements and the optional GitHub star prompt appear on Home. Dismiss announcements with **Got it**. Choose **Already starred** to dismiss it permanently on this device or **Remind me later** to wait a week. On Android, choose local storage for offline work. A cloud provider in the file picker may use its own connection.
+RustPDF processes PDFs on your device. On Android, choose local storage to work offline. Cloud providers in the file picker may use their own connections.
+
+| Platform | When RustPDF connects to GitHub |
+| --- | --- |
+| Windows | Checks for updates and announcements at startup and every 30 minutes while open. Change automatic installation or disable checks in **Settings → Privacy & About**. |
+| Android | Checks for updates. You can also open the project from **Home → Star RustPDF on GitHub**. |
+| Linux | The v0.3.7 archive has no automatic GitHub update check. Visit [Releases](https://github.com/badgujarkunal93-blip/rustpdf/releases) to check manually. |
+
+**Windows 0.3.7 updates.** Installed x64 copies download updates in the background by default, verify the installer against GitHub’s SHA-256 digest and run Setup on exit. Windows may ask for administrator approval. Portable copies use manual downloads.
+
+<details>
+<summary>Announcements and optional star reminders</summary>
+
+On Windows, select **Got it** to dismiss an announcement. For the star prompt, **Already starred** dismisses it permanently on this device and **Remind me later** postpones it for a week. Android schedules a reminder only if you ask for one.
+
+</details>
 
 ## Build from source
 
@@ -178,11 +227,24 @@ cargo run --locked
 
 </details>
 
+## Project layout
+
+| Location | What you’ll find |
+| --- | --- |
+| [PDF engine](src/pdf_engine.rs) | Rust code shared by desktop and Android |
+| [Android](android/README.md) | Reader controls, screenshots and build instructions |
+| [Installer](installer/rustpdf.iss) | Windows installer configuration |
+| [Website](docs/index.html) | Static HTML, CSS and JavaScript |
+
 ## Contributing
+
+Read the [contributing guide](CONTRIBUTING.md) for setup, testing and pull requests.
 
 [Report a bug](https://github.com/badgujarkunal93-blip/rustpdf/issues/new) with your platform, RustPDF version, steps to reproduce and expected result. Use a sample PDF with no private information. For code changes, run `cargo test --locked` before opening a pull request.
 
-The [website](docs/index.html) uses plain HTML, CSS and JavaScript. The desktop app bundles a [Lucide icon subset](assets/lucide-LICENSE.txt).
+## License
+
+RustPDF uses the [MIT license](LICENSE). The desktop app bundles a [Lucide icon subset](assets/lucide-LICENSE.txt).
 
 ## Paid promotion & sponsorship
 

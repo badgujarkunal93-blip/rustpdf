@@ -1,0 +1,82 @@
+name: Windows 0.3.7 packages
+on:
+  push:
+    branches: [release/windows-0.3.7]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Stress test redaction and concurrent exports on release tags
+        env:
+          RUSTPDF_STRESS_ROUNDS: '20'
+        run: cargo test --locked repeated_document_operations -- --nocapture
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Check Windows lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Package portable app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $stage = Join-Path $env:RUNNER_TEMP 'RustPDF-portable'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/rustpdf.exe $stage/
+          Copy-Item assets/rustpdf.ico $stage/
+          Copy-Item README.md, LICENSE, assets/lucide-LICENSE.txt $stage/
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ((Get-Item target/release/rustpdf.exe).VersionInfo.ProductVersion -ne $version) { throw 'Incorrect EXE version' }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+          Copy-Item target/release/rustpdf.exe "dist/RustPDF-$version-Standalone-x64.exe"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath dist/RustPDF-windows-x64-portable.zip -Force
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $version = $env:APP_VERSION
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          & $iscc "/DMyAppVersion=$version" installer/rustpdf.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows package versions and portable contents
+        shell: pwsh
+        run: ./installer/verify-windows.ps1 -Directory dist -Version $env:APP_VERSION -Ref $env:GITHUB_REF
+
+      - name: Smoke-test installation, reinstall and removal on disposable runner
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP RustPDF-install
+          $installer = "dist/RustPDF-$env:APP_VERSION-Setup-x64.exe"
+          $exe = Join-Path $destination rustpdf.exe
+          foreach ($pass in 1,2) {
+            $result = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /TASKS= /DIR=`"$destination`"" -Wait -PassThru -WindowStyle Hidden
+            if ($result.ExitCode -ne 0) { throw "Installer failed on pass $pass" }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash target/release/rustpdf.exe).Hash) { throw 'Unexpected installed binary' }
+          }
+          $result = Start-Process -FilePath (Join-Path $destination unins000.exe) -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/RustPDF-*-Setup-x64.exe
+            dist/RustPDF-*-Standalone-x64.exe
+            dist/RustPDF-windows-x64-portable.zip
+          if-no-files-found: error

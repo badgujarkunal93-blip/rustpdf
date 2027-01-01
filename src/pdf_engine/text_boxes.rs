@@ -464,7 +464,9 @@ mod tests {
             assert!(preview.rgba == export.rgba);
             assert!(export
                 .rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[0] > 150 && p[1] < 75 && p[2] < 100));
         }
     }
