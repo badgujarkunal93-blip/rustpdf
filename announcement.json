@@ -1,1 +1,17 @@
-{"schema":1,"message":null,"updatedAt":null}
+{
+  "schema": 1,
+  "message": {
+    "id": "84157385-4457-4d1a-b8ea-e806d831f472",
+    "title": "Enjoying RustPDF?",
+    "text": "If RustPDF has helped you, please give us a star on GitHub. It helps more people discover the app. Thank you!",
+    "kind": "star",
+    "url": "https://github.com/badgujarkunal93-blip/rustpdf",
+    "platforms": [
+      "windows",
+      "linux",
+      "macos",
+      "android"
+    ]
+  },
+  "updatedAt": "2027-01-02T04:28:45.833Z"
+}
