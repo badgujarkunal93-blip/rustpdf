@@ -98,6 +98,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(getApplicationContext());
         previews=new Previews(this);
         history=new ReadingHistory(this,io);
         preferences=getSharedPreferences("appearance",MODE_PRIVATE);
@@ -296,6 +297,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (splash!=null) splash.start(root,()->splash=null);
     }
 
+    private LinearLayout defaultRow;
+
+    private ComponentName pdfHandler() {
+        Intent pdf=new Intent(Intent.ACTION_VIEW).setDataAndType(
+                Uri.parse("content://media/external/file/1"),"application/pdf");
+        return pdf.resolveActivity(getPackageManager());
+    }
+
+    private void refreshDefaultRow() {
+        if (defaultRow==null || tool!=null || tab!=0) return;
+        ComponentName handler=pdfHandler();
+        boolean selected=handler!=null && getPackageName().equals(handler.getPackageName());
+        defaultRow.setVisibility(selected?View.GONE:View.VISIBLE);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshDefaultRow();
+    }
+
     @Override protected void onStart() {
         super.onStart();
         root.post(pollNews);
@@ -473,7 +494,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         space(body,10);
         for (Tool t:new Tool[]{Tool.ORGANIZE,Tool.RENDER,Tool.NUMBERS,Tool.WATERMARK}) entry(body,t,false);
         menuRow(body,R.drawable.ic_settings,"Updates and announcements",this::newsSettings);
-        menuRow(body,R.drawable.ic_settings,"Default PDF viewer",this::defaultViewer);
+        defaultRow=column();
+        menuRow(defaultRow,R.drawable.ic_settings,"Default PDF viewer",this::defaultViewer);
+        body.addView(defaultRow);
+        refreshDefaultRow();
         menuRow(body,R.drawable.ic_star,"Star RustPDF on GitHub",this::openRepository);
     }
 
@@ -1103,6 +1127,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             return;
         }
+        if (request==4) {
+            if (result==RESULT_OK && data!=null && data.getData()!=null && readerTools!=null)
+                readerTools.write(data.getData());
+            return;
+        }
         if (result!=RESULT_OK || data==null || tool==null) {
             exporting=false;
             if (quickRead) home();
@@ -1292,6 +1321,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void setReading(boolean hide) {
         immersive=hide;
+        if (readerTools!=null) readerTools.dock.setVisibility(hide?View.GONE:View.VISIBLE);
         WindowInsetsControllerCompat bars=WindowCompat.getInsetsController(getWindow(),root);
         bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         if (hide) bars.hide(WindowInsetsCompat.Type.systemBars());
@@ -1305,9 +1335,483 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void exitReading() {
+        if (readerTools!=null) readerTools.close();
         if(readerBar!=null)root.setBackgroundColor(PAPER);
         readerBar=null;
         if (immersive) setReading(false);
+    }
+
+    private ReaderTools readerTools;
+
+    private final class ReaderTools implements PageView.Overlay {
+        final File file;
+        final int total;
+        final PageView view;
+        final LinearLayout dock=column();
+        final ArrayList<ReaderPdf.Edit> edits=new ArrayList<>();
+        final ArrayDeque<Runnable> undoStack=new ArrayDeque<>();
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final ArrayList<List<RectF>> matches=new ArrayList<>();
+        int hitPage=-1,hitIndex;
+        float ratio;
+        String query="";
+        String mode="";
+        TextView status;
+        ImageView undo;
+        Button save,matchAction;
+        volatile int generation;
+
+        ReaderTools(File file,int total) {
+            this.file=file;
+            this.total=total;
+            view=preview;
+            view.overlay=this;
+            undo=control(R.drawable.ic_undo_2,"Undo last edit",()->{
+                generation++;
+                if (!undoStack.isEmpty()) undoStack.pop().run();
+                update();
+            });
+            readerBar.addView(undo,readerBar.getChildCount()-2);
+            dock.setBackgroundColor(CARD);
+            dock.setElevation(dp(5));
+            root.addView(dock);
+            toolbar();
+        }
+
+        boolean dirty() {return !edits.isEmpty();}
+        void close() {
+            generation++;
+            view.overlay=null;
+            view.marker(0);
+            view.selecting=false;
+            readerTools=null;
+        }
+
+        private void item(LinearLayout bar,int icon,String name,Runnable action) {
+            LinearLayout actionCell=column();
+            actionCell.setGravity(Gravity.CENTER);
+            actionCell.setMinimumHeight(dp(60));
+            actionCell.setPadding(dp(2),dp(8),dp(2),dp(8));
+            actionCell.setContentDescription(name);
+            actionCell.addView(icon(icon,ACCENT,22),dp(22),dp(22));
+            space(actionCell,5);
+            TextView label=text(name,12,INK,false);
+            label.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine();
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            actionCell.addView(label,-1,-2);
+            tap(actionCell,action);
+            bar.addView(actionCell,new LinearLayout.LayoutParams(0,-1,1));
+        }
+
+        void toolbar() {
+            generation++;
+            view.marker(0);
+            view.selecting=false;
+            matchAction=null;
+            mode="";
+            matches.clear();
+            view.redraw();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(view.getWindowToken(),0);
+            dock.removeAllViews();
+            LinearLayout bar=row();
+            bar.setPadding(dp(4),0,dp(4),0);
+            item(bar,R.drawable.ic_layout_grid,"Pages",()->grid(file,total,0));
+            item(bar,R.drawable.ic_highlight,"Highlight",()->mode("Highlight"));
+            item(bar,R.drawable.ic_file_pen_line,"Edit text",()->mode("Edit text"));
+            item(bar,R.drawable.ic_grid_2x2,"Tools",()->leave(()->actions(file)));
+            dock.addView(bar);
+            save=null;
+            update();
+        }
+
+        void editActions() {
+            LinearLayout line=row();
+            line.setPadding(dp(12),dp(4),dp(12),dp(6));
+            save=button("Save a copy",true,this::saveCopy);
+            fill(line,save);
+            dock.addView(line);
+            update();
+        }
+
+        void update() {
+            undo.setVisibility(dirty()?View.VISIBLE:View.GONE);
+            if (save!=null) {
+                save.setEnabled(dirty());
+                save.setAlpha(dirty()?1:.45f);
+            }
+            view.redraw();
+        }
+
+        void leave(Runnable next) {
+            if (!dirty()) {next.run();return;}
+            new AlertDialog.Builder(MainActivity.this).setTitle("Discard unsaved edits?")
+                    .setMessage("Save a copy to keep your changes.")
+                    .setPositiveButton("Discard",(d,i)->{edits.clear();undoStack.clear();toolbar();next.run();})
+                    .setNegativeButton("Stay",null).show();
+        }
+
+        void saveCopy() {
+            if (!dirty()) return;
+            generation++;
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/pdf")
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"RustPDF-edited.pdf"),4);
+        }
+
+        void write(Uri uri) {
+            if (uri.equals(readerUri)) {error("Choose a new file for the edited copy.");return;}
+            List<ReaderPdf.Edit> snapshot=new ArrayList<>(edits);
+            File result=new File(folder,"edited.pdf");
+            background(()->{
+                try {
+                    ReaderPdf.save(file,result,snapshot);
+                    try (OutputStream stream=getContentResolver().openOutputStream(uri,"wt")) {
+                        if (stream==null) throw new IOException("Cannot write to this destination");
+                        java.nio.file.Files.copy(result.toPath(),stream);
+                    }
+                } finally {result.delete();}
+                return ()->{
+                    if (readerTools!=this) return;
+                    edits.clear();
+                    undoStack.clear();
+                    toolbar();
+                    savedCopy();
+                    new AlertDialog.Builder(MainActivity.this).setTitle("Edited copy saved")
+                            .setMessage("Continue with the edited document or return to the original?")
+                            .setPositiveButton("Open copy",(d,i)->{
+                                releaseJob();
+                                exitReading();
+                                root.removeAllViews();
+                                progress=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal);
+                                root.addView(progress,-1,dp(3));
+                                directRead(uri);
+                            }).setNegativeButton("Original",null).show();
+                };
+            });
+        }
+
+        void penBar() {
+            LinearLayout bar=row();
+            bar.setPadding(dp(8),dp(4),dp(8),dp(4));
+            ImageView pen=control(R.drawable.ic_highlight,"Yellow highlighter",()->{});
+            ImageView hand=control(R.drawable.ic_arrow_down_up,"Scroll page",()->{});
+            Consumer<Boolean> choosePen=active->{
+                view.marker(active?0x61ffd600:0);
+                pen.setSelected(active);
+                hand.setSelected(!active);
+                pen.setBackground(active?shape(0xffffdf52,16,0):null);
+                pen.setImageTintList(android.content.res.ColorStateList.valueOf(active?0xff322900:INK));
+                hand.setBackground(active?null:shape(SOFT,16,0));
+            };
+            pen.setOnClickListener(v->choosePen.accept(true));
+            hand.setOnClickListener(v->choosePen.accept(false));
+            bar.addView(pen);
+            bar.addView(hand);
+            space(bar,8);
+            save=button("Save a copy",true,this::saveCopy);
+            save.setTextSize(14);
+            save.setPadding(dp(6),0,dp(6),0);
+            fill(bar,save);
+            bar.addView(control(R.drawable.ic_x,"Done",this::toolbar));
+            dock.addView(bar);
+            choosePen.accept(true);
+            update();
+        }
+
+        void mode(String name) {
+            toolbar();
+            mode=name;
+            dock.removeAllViews();
+            if (name.equals("Highlight")) {penBar();return;}
+            LinearLayout line=row();
+            status=text("",13,INK,true);
+            status.setPadding(dp(14),0,0,0);
+            fill(line,status);
+            ImageView scrollMode=control(R.drawable.ic_arrow_down_up,"Scroll page",()->{});
+            if (!name.equals("Find")) {
+                scrollMode.setOnClickListener(v->{
+                    generation++;
+                    view.selecting=!view.selecting;
+                    scrollMode.setBackground(view.selecting?null:shape(SOFT,16,0));
+                    status.setText(view.selecting?"Select an editing tool below":"Scroll to move • Tap a tool to resume");
+                });
+                line.addView(scrollMode);
+            }
+            line.addView(control(R.drawable.ic_x,"Done",this::toolbar));
+            dock.addView(line);
+            if (name.equals("Find")) {findBar();return;}
+            Button first=button("Add text",true,()->{});
+            Button second=button("Replace",false,()->{});
+            String primary="Tap a page or drag a text box";
+            String secondary="Tap the text you want to replace";
+            status.setText(primary);
+            first.setOnClickListener(v->{generation++;mode=name;view.selecting=true;scrollMode.setBackground(null);status.setText(primary);choose(first,second);});
+            second.setOnClickListener(v->{generation++;mode="Replace";view.selecting=true;scrollMode.setBackground(null);status.setText(secondary);choose(second,first);});
+            LinearLayout choices=row();
+            choices.setPadding(dp(12),0,dp(12),0);
+            fill(choices,first);
+            space(choices,8);
+            fill(choices,second);
+            dock.addView(choices);
+            view.selecting=true;
+            view.stopScroll();
+            editActions();
+        }
+
+        void choose(Button active,Button other) {
+            active.setBackground(shape(PRIMARY,16,0));
+            active.setTextColor(Color.WHITE);
+            other.setBackground(shape(PAPER,16,LINE));
+            other.setTextColor(ACCENT);
+        }
+
+        void findBar() {
+            LinearLayout line=row();
+            EditText field=new EditText(MainActivity.this);
+            field.setHint("Find in PDF");
+            field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
+            field.setSingleLine();
+            field.setTextSize(16);
+            field.setTextColor(INK);
+            field.setHintTextColor(MUTED);
+            field.setBackground(shape(PAPER,14,LINE));
+            field.setPadding(dp(12),dp(10),dp(8),dp(10));
+            field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            field.setText(query);
+            field.selectAll();
+            status.setText("Enter text to search from this page");
+            line.setPadding(dp(10),0,0,dp(6));
+            fill(line,field);
+            Runnable submit=()->{
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(field.getWindowToken(),0);
+                String value=field.getText().toString().trim();
+                if (value.isEmpty()) {status.setText("Enter text to search");return;}
+                query=value;
+                search(view.page(),1);
+            };
+            field.setOnEditorActionListener((v,id,e)->{submit.run();return true;});
+            field.addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+                public void afterTextChanged(Editable s){}
+                public void onTextChanged(CharSequence s,int a,int b,int c) {
+                    generation++;
+                    matches.clear();
+                    view.redraw();
+                    matchAction.setVisibility(View.GONE);
+                    status.setText("Tap Search to find matches");
+                }
+            });
+            line.addView(control(R.drawable.ic_search,"Search",submit));
+            line.addView(control(R.drawable.ic_arrow_left,"Previous match",()->step(-1)));
+            line.addView(control(R.drawable.ic_arrow_right,"Next match",()->step(1)));
+            dock.addView(line);
+            Button apply=button("Highlight match",false,()->{
+                if (!matches.isEmpty()) add(new ReaderPdf.Edit(hitPage,matches.get(hitIndex),null,null,0));
+            });
+            apply.setVisibility(View.GONE);
+            matchAction=apply;
+            dock.addView(apply);
+            field.requestFocus();
+            field.post(()->getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(field,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT));
+        }
+
+        void step(int direction) {
+            if (matches.isEmpty()) {status.setText("Run a search first");return;}
+            int next=hitIndex+direction;
+            if (next>=0 && next<matches.size()) {hitIndex=next;showHit();}
+            else search((hitPage+direction+total)%total,direction);
+        }
+
+        void showHit() {
+            status.setText("Page "+(hitPage+1)+"   •   "+(hitIndex+1)+" of "+matches.size()+" on page");
+            matchAction.setVisibility(View.VISIBLE);
+            view.focusResult(hitPage,matches.get(hitIndex).get(0),ratio);
+        }
+
+        void search(int start,int direction) {
+            String needle=query;
+            List<ReaderPdf.Edit> snapshot=new ArrayList<>(edits);
+            int task=++generation;
+            matches.clear();
+            view.redraw();
+            matchAction.setVisibility(View.GONE);
+            status.setText("Searching…");
+            io.execute(()->{
+                try (var doc=ReaderPdf.open(file)) {
+                    boolean hasText=false;
+                    for (int i=0;i<total && task==generation;i++) {
+                        int p=Math.floorMod(start+i*direction,total);
+                        ReaderPdf.Layer layer=new ReaderPdf.Layer(doc,doc.getPage(p));
+                        layer.includeEdits(p,snapshot);
+                        String text=layer.text.toString().replace('\n',' ');
+                        hasText|=!text.trim().isEmpty();
+                        ArrayList<List<RectF>> found=new ArrayList<>();
+                        for (int j=0;j<=text.length()-needle.length();j++) {
+                            if ((j&1023)==0 && generation!=task) return;
+                            if (!text.regionMatches(true,j,needle,0,needle.length())) continue;
+                            List<RectF> areas=layer.range(j,j+needle.length());
+                            if (!areas.isEmpty()) found.add(areas);
+                            j+=needle.length()-1;
+                        }
+                        if (!found.isEmpty()) {
+                            float aspect=layer.height/layer.width;
+                            runOnUiThread(()->{
+                                if (generation!=task) return;
+                                matches.addAll(found);
+                                hitPage=p;
+                                ratio=aspect;
+                                hitIndex=direction>0?0:matches.size()-1;
+                                showHit();
+                            });
+                            return;
+                        }
+                    }
+                    message(task,hasText?"No matches":"No searchable text in this PDF");
+                } catch (Exception | OutOfMemoryError e) {message(task,"Couldn’t search this PDF");}
+            });
+        }
+
+        void message(int task,String value) {
+            runOnUiThread(()->{
+                if (generation==task) status.setText(value);
+            });
+        }
+
+        void add(ReaderPdf.Edit edit) {
+            undoStack.push(()->edits.remove(edit));
+            edits.add(edit);
+            if (mode.equals("Find")) toolbar();
+            else update();
+        }
+
+        @Override public void highlight(int p,ReaderPdf.Stroke stroke) {
+            add(new ReaderPdf.Edit(p,stroke));
+        }
+
+        @Override public void select(int p,RectF area) {
+            RectF box=new RectF(area);
+            generation++;
+            if (mode.equals("Edit text") || mode.equals("Replace")) {
+                for (int i=edits.size()-1;i>=0;i--) {
+                    ReaderPdf.Edit existing=edits.get(i);
+                    if (existing.page==p && existing.value!=null &&
+                            existing.areas.get(0).contains(box.centerX(),box.centerY())) {
+                        editDialog(p,existing.areas.get(0),existing.source,existing);
+                        return;
+                    }
+                }
+            }
+            if (mode.equals("Edit text")) {
+                if (box.width()<.02f || box.height()<.005f) {
+                    box.left=Math.min(.8f,box.left);
+                    box.top=Math.min(.95f,box.top);
+                    box.right=Math.min(1,box.left+.4f);
+                    box.bottom=box.top+.035f;
+                }
+                editDialog(p,box,null,null);
+                return;
+            }
+            int task=generation;
+            status.setText("Reading text…");
+            io.execute(()->{
+                try (var doc=ReaderPdf.open(file)) {
+                    if (generation!=task) return;
+                    var layer=new ReaderPdf.Layer(doc,doc.getPage(p));
+                    runOnUiThread(()->{
+                        if (generation!=task) return;
+                        status.setText("Tap text to replace");
+                        for (ReaderPdf.Run run:layer.runs) {
+                            if (!run.bounds.contains(box.centerX(),box.centerY())) continue;
+                            if (!run.editable) break;
+                            for (ReaderPdf.Edit e:edits) if (e.page==p && e.source!=null &&
+                                    e.source.operator==run.operator) {
+                                status.setText("Undo the previous replacement first");
+                                return;
+                            }
+                            editDialog(p,new RectF(run.bounds),run,null);
+                            return;
+                        }
+                        status.setText("No editable text here");
+                    });
+                } catch (Exception | OutOfMemoryError e) {message(task,"Couldn’t read text on this page");}
+            });
+        }
+
+        void editDialog(int p,RectF box,ReaderPdf.Run run,ReaderPdf.Edit previous) {
+            EditText input=new EditText(MainActivity.this);
+            input.setSingleLine();
+            input.setHint("Enter text");
+            input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(500)});
+            input.setTextColor(INK);
+            input.setHintTextColor(MUTED);
+            input.setBackground(shape(PAPER,12,LINE));
+            input.setPadding(dp(16),dp(12),dp(16),dp(12));
+            if (previous!=null) {
+                input.setText(previous.value);
+                input.selectAll();
+            } else if (run!=null) {
+                if (run.text.length()>500) {status.setText("This text block is too long to replace");return;}
+                input.setText(run.text);
+                input.selectAll();
+            }
+            AlertDialog dialog=new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(run==null?"Add text":"Replace text").setView(input)
+                    .setPositiveButton("Apply",null).setNegativeButton("Cancel",null).show();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+                String value=input.getText().toString();
+                if (value.trim().isEmpty()) {input.setError("Enter text");return;}
+                try {
+                    float units=com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA.getStringWidth(value)/1000;
+                    float aspect=view.pageRatio(p);
+                    float natural=units*box.height()*aspect*.8f;
+                    float scale=Math.min(1,box.width()/natural);
+                    if (!Float.isFinite(scale) || units<=0 || scale<.45f) {input.setError("Shorten the text to fit");return;}
+                    ReaderPdf.Edit edit=new ReaderPdf.Edit(p,Collections.singletonList(box),value,run,scale);
+                    if (previous==null) add(edit);
+                    else {
+                        int index=edits.indexOf(previous);
+                        undoStack.push(()->edits.set(index,previous));
+                        edits.set(index,edit);
+                        update();
+                    }
+                    dialog.dismiss();
+                } catch (Exception e) {input.setError("Use characters supported by Helvetica");}
+            });
+        }
+
+        final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+        @Override public void draw(Canvas c,int p,RectF bounds) {
+            c.save();
+            c.clipRect(bounds);
+            c.translate(bounds.left,bounds.top);
+            float w=bounds.width(),h=bounds.height();
+            for (ReaderPdf.Edit edit:edits) if (edit.page==p) {
+                if (edit.stroke!=null) edit.stroke.paint(c,w,h);
+                for (RectF b:edit.areas) {
+                    if (edit.value==null) {
+                        paint.setColor(0x61ffd600);
+                        c.drawRect(b.left*w,b.top*h,b.right*w,b.bottom*h,paint);
+                    } else {
+                        if (edit.source!=null) {
+                            paint.setColor(Color.WHITE);
+                            c.drawRect(b.left*w,b.top*h,b.right*w,b.bottom*h,paint);
+                        }
+                        ink.setTextSize(b.height()*h*.8f);
+                        ink.setTextScaleX(edit.ratio);
+                        c.drawText(edit.value,b.left*w,(b.top+b.height()*.8f)*h,ink);
+                    }
+                }
+            }
+            if (p==hitPage) for (int i=0;i<matches.size();i++) {
+                paint.setColor(i==hitIndex?0xaaee9226:0x66ffdf42);
+                for (RectF b:matches.get(i)) c.drawRect(b.left*w,b.top*h,b.right*w,b.bottom*h,paint);
+            }
+            c.restore();
+        }
     }
 
     private void viewer(File file,Bitmap first,int total,int initial) {
@@ -1330,10 +1834,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         tap(caption,()->jumpDialog(total));
         caption.setLayoutParams(new LinearLayout.LayoutParams(0,dp(48),1));
         readerBar.addView(caption);
-        readerBar.addView(control(R.drawable.ic_layout_grid,"Page thumbnails",()->grid(file,total,0)));
+        if (redact) readerBar.addView(control(R.drawable.ic_layout_grid,"Page thumbnails",()->grid(file,total,0)));
         if (!redact) {
-            readerBar.addView(control(R.drawable.ic_grid_2x2,"All PDF tools",()->actions(file)));
-            ImageView export=control(R.drawable.ic_download,"Export",()->exportMenu(file));
+            readerBar.addView(control(R.drawable.ic_search,"Find in PDF",()->readerTools.mode("Find")));
+            ImageView export=control(R.drawable.ic_download,"Export",()->{if (readerTools.dirty()) readerTools.saveCopy();else exportMenu(file);});
             export.setImageTintList(android.content.res.ColorStateList.valueOf(ACCENT));
             readerBar.addView(export);
             readerBar.addView(control(R.drawable.ic_ellipsis,"Reader options",()->readerMenu(file)));
@@ -1353,8 +1857,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             page=p;
             position.setText(getString(R.string.page_counter,p+1,total));
         });
-        if (!redact) preview.tapAction=()->setReading(!immersive);
-        readerBar.setBackgroundColor(PAPER);
+        if (!redact) preview.tapAction=()->{
+            if (readerTools!=null && readerTools.mode.isEmpty()) setReading(!immersive);
+        };
+        readerBar.setBackgroundColor(CARD);
+        readerBar.setElevation(dp(4));
         root.setBackgroundColor(night?0xff0a0912:0xffe5e5f1);
         if(reading!=null)preview.restore(reading);
         FrameLayout viewport=new FrameLayout(this);
@@ -1365,6 +1872,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             viewport.addView(rail,-1,-1);
         }
         root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));
+        if (!redact) readerTools=new ReaderTools(file,total);
         root.requestApplyInsets();
         page=initial;
         preview.jump(initial);
@@ -1867,9 +2375,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
 
     private void suggestDefault() {
         if(preferences.getBoolean("hide_default",false))return;
-        Intent pdf=new Intent(Intent.ACTION_VIEW).setDataAndType(
-                Uri.parse("content://media/external/file/1"),"application/pdf");
-        ComponentName handler=pdf.resolveActivity(getPackageManager());
+        ComponentName handler=pdfHandler();
         if(handler!=null && getPackageName().equals(handler.getPackageName()))return;
         LinearLayout content=introCard();
         Dialog prompt=sheet;
@@ -1924,7 +2430,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void readerMenu(File file) {
         LinearLayout menu=panel("Reader options",false);
         menuRow(menu,R.drawable.ic_maximize_2,"Fit width",()->preview.fit());
-        menuRow(menu,R.drawable.ic_book_open,"Full screen",()->setReading(true));
+        menuRow(menu,R.drawable.ic_book_open,"Full screen",()->{readerTools.toolbar();setReading(true);});
         menuRow(menu,R.drawable.ic_file_output,"Extract this page",()->use(Tool.EXTRACT,file));
         menuRow(menu,R.drawable.ic_rotate_cw,"Rotate pages",()->use(Tool.ROTATE,file));
         menuRow(menu,R.drawable.ic_settings,"Set default PDF viewer",this::defaultViewer);
@@ -1985,6 +2491,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void use(Tool choice,File file) {
+        if (readerTools!=null && readerTools.dirty()) {
+            readerTools.leave(()->use(choice,file));
+            return;
+        }
         if (original==null) {
             original=file;
             originalName=names.get(files.indexOf(file));
@@ -2282,6 +2792,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
 
     private void releaseJob() {
+        if (readerTools!=null) readerTools.close();
         finishRemoval(false);
         saveReading();
         reading=null;
@@ -2313,6 +2824,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if (loading!=null) {cancelPreview();return;}
         if (running && pending==null) return;
         if (immersive) {setReading(false);return;}
+        if (readerTools!=null && !readerTools.mode.isEmpty()) {readerTools.toolbar();return;}
+        if (readerTools!=null && readerTools.dirty()) {readerTools.leave(this::navigateBack);return;}
         if (tool==null && tab!=0) section(0,false);
         else if (tool==null) finishAfterTransition();
         else if (running || (preview!=null && preview.marks().length>0)) {

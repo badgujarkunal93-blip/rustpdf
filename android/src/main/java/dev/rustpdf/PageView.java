@@ -30,6 +30,66 @@ final class PageView extends RecyclerView {
     private float zoom=1, pan, lastX;
     private float transientScale=1,focusX,focusY;
     Runnable tapAction;
+    interface Overlay {
+        void draw(Canvas canvas,int page,RectF bounds);
+        void select(int page,RectF area);
+        void highlight(int page,ReaderPdf.Stroke stroke);
+    }
+    Overlay overlay;
+    boolean selecting;
+    int markerColor;
+    private ReaderPdf.Stroke stroke;
+    private int strokePage;
+
+    void marker(int color) {
+        stopScroll();
+        stroke=null;
+        markerColor=color;
+        redraw();
+    }
+
+    private void sample(View sheet,float x,float y) {
+        float px=unit((x-left())/width());
+        float py=unit((y-sheet.getTop()-margin)/(sheet.getHeight()-margin));
+        if (!stroke.points.isEmpty()) {
+            PointF last=stroke.points.get(stroke.points.size()-1);
+            if (Math.abs(px-last.x)*width()<1 && Math.abs(py-last.y)*sheet.getHeight()<1) return;
+        }
+        stroke.points.add(new PointF(px,py));
+    }
+
+    private boolean highlight(MotionEvent event) {
+        int action=event.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN) {
+            Sheet sheet=(Sheet)findChildViewUnder(event.getX(),event.getY());
+            if (sheet==null || sheet.bitmap==null) return true;
+            strokePage=sheet.index;
+            stroke=new ReaderPdf.Stroke(16*getResources().getDisplayMetrics().density/width(),markerColor);
+        }
+        if (stroke==null) return true;
+        View sheet=layout.findViewByPosition(strokePage);
+        if (action==MotionEvent.ACTION_CANCEL || sheet==null) stroke=null;
+        else {
+            for (int i=0;i<event.getHistorySize();i++)
+                sample(sheet,event.getHistoricalX(i),event.getHistoricalY(i));
+            sample(sheet,event.getX(),event.getY());
+            if (action==MotionEvent.ACTION_UP) {
+                if (overlay!=null) overlay.highlight(strokePage,stroke);
+                stroke=null;
+            }
+        }
+        redraw();
+        return true;
+    }
+
+    float pageRatio(int p) {return ratios.get(p,ratios.get(0));}
+
+    void focusResult(int page,RectF box,float ratio) {
+        stopScroll();
+        pan=clampPan(box.centerX()*width()-getWidth()/2f+margin);
+        layout.scrollToPositionWithOffset(page,Math.round(getHeight()*.36f-box.centerY()*width()*ratio));
+        redraw();
+    }
     private int current=-1;
     private ValueAnimator animation;
 
@@ -204,7 +264,7 @@ final class PageView extends RecyclerView {
         }
         return result;
     }
-    private void redraw() {
+    void redraw() {
         for (int i=0;i<getChildCount();i++) getChildAt(i).invalidate();
     }
     private float unit(float n) {return Math.min(1,Math.max(0,n));}
@@ -222,7 +282,8 @@ final class PageView extends RecyclerView {
                 drag.area.bottom=unit((e.getY()-v.getTop()-margin)/(v.getHeight()-margin));
                 if (e.getActionMasked()==MotionEvent.ACTION_UP) {
                     drag.area.sort();
-                    if (!drag.area.isEmpty()) marks.add(drag);
+                    if (selecting && overlay!=null) overlay.select(drag.page,drag.area);
+                    else if (!drag.area.isEmpty()) marks.add(drag);
                     drag=null;
                 }
             }
@@ -241,6 +302,7 @@ final class PageView extends RecyclerView {
         }
         if (e.getPointerCount()>1 && !pinching) {
             pinching=true;
+            stroke=null;
             drag=null;
             redraw();
             stopScroll();
@@ -255,7 +317,8 @@ final class PageView extends RecyclerView {
             if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) commitScale();
             return true;
         }
-        if (drawing) return mark(e);
+        if (markerColor!=0) return highlight(e);
+        if (drawing || selecting) return mark(e);
         taps.onTouchEvent(e);
         if (action==MotionEvent.ACTION_MOVE && zoom>1) {
             pan=clampPan(pan+lastX-e.getX());
@@ -328,12 +391,24 @@ final class PageView extends RecyclerView {
                 paint.setColor(0xff656583);
                 c.drawText(placeholder,getWidth()/2f,getHeight()/2f,paint);
             }
+            if (overlay!=null && bitmap!=null) overlay.draw(c,index,rect);
+            if (stroke!=null && strokePage==index) {
+                c.save();
+                c.clipRect(rect);
+                c.translate(rect.left,rect.top);
+                stroke.paint(c,rect.width(),rect.height());
+                c.restore();
+            }
             if (marks.isEmpty() && drag==null) return;
             c.save();
             c.translate(rect.left,rect.top);c.scale(rect.width(),rect.height());
             for (Mark m:marks) if (m.page==index) c.drawRect(m.area,blackout);
             if (drag!=null && drag.page==index) {
-                rect.set(drag.area);rect.sort();c.drawRect(rect,blackout);
+                rect.set(drag.area);rect.sort();
+                if (selecting) {
+                    paint.setColor(0x665479ff);
+                    c.drawRect(rect,paint);
+                } else c.drawRect(rect,blackout);
             }
             c.restore();
         }
